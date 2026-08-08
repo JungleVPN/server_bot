@@ -8,7 +8,10 @@
     "start": "tsx src/index.ts",
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start:prod": "node dist/index.js"
+    "start:prod": "node dist/index.js",
+    "lint": "biome lint src/",
+    "format": "biome format --write src/",
+    "check": "biome check src/"
   },
   "repository": {
     "type": "git",
@@ -26,6 +29,7 @@
     "grammy": "^1.45.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.5.7",
     "@types/node": "^26.2.0",
     "tsx": "^4.23.11",
     "typescript": "^7.0.2"
