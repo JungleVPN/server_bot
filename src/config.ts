@@ -1,7 +1,7 @@
 import 'dotenv/config';
 
 export const config = {
-  botToken: process.env.BOT_TOKEN,
+  botToken: process.env.BOT_TOKEN as string,
   adminIds: (process.env.ADMIN_IDS || '').split(',').map(Number).filter(Boolean),
 };
 

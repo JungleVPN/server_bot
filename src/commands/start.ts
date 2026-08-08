@@ -1,4 +1,6 @@
-export function registerStartCommand(bot) {
+import { Bot } from 'grammy';
+
+export function registerStartCommand(bot: Bot): void {
   bot.command('start', (ctx) => {
     const name = ctx.from?.first_name ?? 'there';
     return ctx.reply(
