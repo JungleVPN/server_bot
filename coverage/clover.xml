@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<coverage generated="1786221690209" clover="3.2.0">
+  <project timestamp="1786221690209" name="All files">
+    <metrics statements="22" coveredstatements="22" conditionals="2" coveredconditionals="2" methods="11" coveredmethods="11" elements="35" coveredelements="35" complexity="0" loc="22" ncloc="22" packages="1" files="1" classes="1"/>
+    <file name="client.ts" path="/Users/rittiev/Projects/server_bot/src/ssh/client.ts">
+      <metrics statements="22" coveredstatements="22" conditionals="2" coveredconditionals="2" methods="11" coveredmethods="11"/>
+      <line num="16" count="9" type="stmt"/>
+      <line num="17" count="9" type="stmt"/>
+      <line num="19" count="9" type="stmt"/>
+      <line num="20" count="7" type="stmt"/>
+      <line num="21" count="5" type="stmt"/>
+      <line num="22" count="1" type="stmt"/>
+      <line num="26" count="9" type="stmt"/>
+      <line num="28" count="9" type="stmt"/>
+      <line num="38" count="5" type="stmt"/>
+      <line num="39" count="5" type="stmt"/>
+      <line num="40" count="5" type="cond" truecount="2" falsecount="0"/>
+      <line num="41" count="1" type="stmt"/>
+      <line num="42" count="1" type="stmt"/>
+      <line num="45" count="4" type="stmt"/>
+      <line num="46" count="4" type="stmt"/>
+      <line num="48" count="4" type="stmt"/>
+      <line num="49" count="4" type="stmt"/>
+      <line num="52" count="4" type="stmt"/>
+      <line num="53" count="2" type="stmt"/>
+      <line num="56" count="4" type="stmt"/>
+      <line num="57" count="3" type="stmt"/>
+      <line num="60" count="4" type="stmt"/>
+    </file>
+  </project>
+</coverage>

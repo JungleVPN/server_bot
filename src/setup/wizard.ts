@@ -1,5 +1,6 @@
 import { type Context, InlineKeyboard } from 'grammy';
 import { getBotConfig, setPanelApiToken } from '../bot-config/store.js';
+import { connectSsh } from '../ssh/client.js';
 import {
   advanceStep,
   buildFinalConfig,
@@ -612,12 +613,24 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
   }
   saveConfirmedConfig(userId, config);
   clearSession(userId);
-  await ctx.reply(
-    '✅ <b>Setup confirmed!</b>\n\n' +
-      'All configuration has been collected and is ready.\n' +
-      'The next step will connect to the server and apply the configuration.',
-    { parse_mode: 'HTML' },
-  );
+
+  await ctx.reply('🔌 Connecting to server…', { parse_mode: 'HTML' });
+
+  try {
+    const connection = await connectSsh(config.ssh);
+    try {
+      const { stdout } = await connection.exec('hostname');
+      await ctx.reply(
+        `✅ <b>SSH connection established!</b>\n\nServer: <code>${stdout.trim()}</code>`,
+        { parse_mode: 'HTML' },
+      );
+    } finally {
+      connection.disconnect();
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await ctx.reply(`❌ <b>SSH connection failed:</b> ${message}`, { parse_mode: 'HTML' });
+  }
 }
 
 export async function enterWizard(ctx: Context): Promise<void> {

@@ -11,7 +11,10 @@
     "start:prod": "node dist/index.js",
     "lint": "biome lint src/",
     "format": "biome format --write src/",
-    "check": "biome check src/"
+    "check": "biome check src/",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "repository": {
     "type": "git",
@@ -26,12 +29,16 @@
   "homepage": "https://github.com/JungleVPN/server_bot#readme",
   "dependencies": {
     "dotenv": "^17.4.2",
-    "grammy": "^1.45.1"
+    "grammy": "^1.45.1",
+    "ssh2": "^1.17.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.7",
     "@types/node": "^26.2.0",
+    "@types/ssh2": "^1.15.5",
+    "@vitest/coverage-v8": "^4.1.10",
     "tsx": "^4.23.11",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10"
   }
 }
