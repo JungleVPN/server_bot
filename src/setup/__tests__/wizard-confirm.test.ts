@@ -11,6 +11,10 @@ vi.mock('../../ssh/client.js', () => ({
   connectSsh: vi.fn(),
 }));
 
+vi.mock('../../ssh/copy-master-key.js', () => ({
+  copyMasterKey: vi.fn(),
+}));
+
 vi.mock('../state.js', () => ({
   getSession: vi.fn(),
   clearSession: vi.fn(),
@@ -29,10 +33,16 @@ vi.mock('../../bot-config/store.js', () => ({
   setPanelApiToken: vi.fn(),
 }));
 
+vi.mock('../../config.js', () => ({
+  config: { botToken: 'test', adminIds: [], masterSshKeyPath: '/home/test/.ssh/master' },
+}));
+
 import { connectSsh } from '../../ssh/client.js';
+import { copyMasterKey } from '../../ssh/copy-master-key.js';
 import { buildFinalConfig, getSession, saveConfirmedConfig } from '../state.js';
 
 const mockConnectSsh = vi.mocked(connectSsh);
+const mockCopyMasterKey = vi.mocked(copyMasterKey);
 const mockGetSession = vi.mocked(getSession);
 const mockBuildFinalConfig = vi.mocked(buildFinalConfig);
 
@@ -66,6 +76,7 @@ beforeEach(() => {
   mockBuildFinalConfig.mockReturnValue(makeSetupConfig());
   mockConnectSsh.mockResolvedValue(mockConnection);
   mockConnection.exec.mockResolvedValue({ stdout: '1.2.3.4\n', stderr: '', exitCode: 0 });
+  mockCopyMasterKey.mockResolvedValue({ success: true });
 });
 
 describe('wz:confirm — SSH connection', () => {
@@ -121,6 +132,43 @@ describe('wz:confirm — SSH connection', () => {
 
   it('disconnects even when the smoke-test command fails', async () => {
     mockConnection.exec.mockRejectedValue(new Error('exec error'));
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockConnection.disconnect).toHaveBeenCalledOnce();
+  });
+});
+
+describe('wz:confirm — master SSH key copy', () => {
+  it('copies the master key to the server after connecting', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockCopyMasterKey).toHaveBeenCalledWith(mockConnection, expect.any(String));
+  });
+
+  it('replies with a success message when key copy succeeds', async () => {
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.toLowerCase().includes('key'))).toBe(true);
+  });
+
+  it('replies with an error message when key copy fails', async () => {
+    mockCopyMasterKey.mockResolvedValue({ success: false, error: 'Failed to read master key' });
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('Failed to read master key'))).toBe(true);
+  });
+
+  it('still disconnects when key copy fails', async () => {
+    mockCopyMasterKey.mockResolvedValue({ success: false, error: 'some error' });
     const ctx = makeCtx();
 
     await handleWizardCallback(ctx as never, 'wz:confirm');

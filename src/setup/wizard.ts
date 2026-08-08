@@ -1,6 +1,8 @@
 import { type Context, InlineKeyboard } from 'grammy';
+import { config as botConfig } from '../config.js';
 import { getBotConfig, setPanelApiToken } from '../bot-config/store.js';
 import { connectSsh } from '../ssh/client.js';
+import { copyMasterKey } from '../ssh/copy-master-key.js';
 import {
   advanceStep,
   buildFinalConfig,
@@ -624,6 +626,13 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         `✅ <b>SSH connection established!</b>\n\nServer: <code>${stdout.trim()}</code>`,
         { parse_mode: 'HTML' },
       );
+
+      const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
+      if (keyResult.success) {
+        await ctx.reply('🔑 Master SSH key installed on server.', { parse_mode: 'HTML' });
+      } else {
+        await ctx.reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`, { parse_mode: 'HTML' });
+      }
     } finally {
       connection.disconnect();
     }
