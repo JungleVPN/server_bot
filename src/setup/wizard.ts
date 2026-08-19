@@ -1,6 +1,8 @@
 import { type Context, InlineKeyboard } from 'grammy';
 import { config as botConfig } from '../config.js';
 import { getBotConfig, setPanelApiToken } from '../bot-config/store.js';
+import { installRemnawaveNode } from '../node-install/install.js';
+import { createRemnawaveClient } from '../remnawave/client.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
 import {
@@ -632,6 +634,46 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         await ctx.reply('🔑 Master SSH key installed on server.', { parse_mode: 'HTML' });
       } else {
         await ctx.reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`, { parse_mode: 'HTML' });
+      }
+
+      await ctx.reply('📡 <b>Installing Remnawave Node…</b>', { parse_mode: 'HTML' });
+
+      let secretKey: string;
+      try {
+        const remnawave = createRemnawaveClient({
+          baseUrl: config.panel.url,
+          apiToken: config.panel.apiToken,
+        });
+        secretKey = await remnawave.keygen.getPubKey();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        await ctx.reply(`❌ <b>Failed to get node secret key:</b> ${message}`, {
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+
+      const installResult = await installRemnawaveNode(
+        connection,
+        { nodePort: config.node.port, secretKey },
+        async (msg) => {
+          await ctx.reply(msg, { parse_mode: 'HTML' });
+        },
+      );
+
+      if (installResult.success) {
+        await ctx.reply(
+          '✅ <b>Remnawave Node installed successfully!</b>\n\n' +
+            'The docker-compose.yml has been written to <code>/opt/remnanode/docker-compose.yml</code>.\n' +
+            'Start the node manually when ready:\n' +
+            '<code>cd /opt/remnanode && docker compose up -d</code>',
+          { parse_mode: 'HTML' },
+        );
+      } else {
+        await ctx.reply(
+          `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
+          { parse_mode: 'HTML' },
+        );
       }
     } finally {
       connection.disconnect();

@@ -37,12 +37,26 @@ vi.mock('../../config.js', () => ({
   config: { botToken: 'test', adminIds: [], masterSshKeyPath: '/home/test/.ssh/master' },
 }));
 
+vi.mock('../../remnawave/client.js', () => ({
+  createRemnawaveClient: vi.fn(() => ({
+    keygen: { getPubKey: vi.fn().mockResolvedValue('test-pub-key') },
+    nodes: {},
+    configProfiles: {},
+  })),
+}));
+
+vi.mock('../../node-install/install.js', () => ({
+  installRemnawaveNode: vi.fn().mockResolvedValue({ success: true }),
+}));
+
 import { connectSsh } from '../../ssh/client.js';
 import { copyMasterKey } from '../../ssh/copy-master-key.js';
+import { installRemnawaveNode } from '../../node-install/install.js';
 import { buildFinalConfig, getSession, saveConfirmedConfig } from '../state.js';
 
 const mockConnectSsh = vi.mocked(connectSsh);
 const mockCopyMasterKey = vi.mocked(copyMasterKey);
+const mockInstallRemnawaveNode = vi.mocked(installRemnawaveNode);
 const mockGetSession = vi.mocked(getSession);
 const mockBuildFinalConfig = vi.mocked(buildFinalConfig);
 
@@ -77,6 +91,7 @@ beforeEach(() => {
   mockConnectSsh.mockResolvedValue(mockConnection);
   mockConnection.exec.mockResolvedValue({ stdout: '1.2.3.4\n', stderr: '', exitCode: 0 });
   mockCopyMasterKey.mockResolvedValue({ success: true });
+  mockInstallRemnawaveNode.mockResolvedValue({ success: true });
 });
 
 describe('wz:confirm — SSH connection', () => {
@@ -174,5 +189,57 @@ describe('wz:confirm — master SSH key copy', () => {
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
     expect(mockConnection.disconnect).toHaveBeenCalledOnce();
+  });
+});
+
+describe('wz:confirm — Remnawave Node installation', () => {
+  it('calls installRemnawaveNode with node port and secret key', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockInstallRemnawaveNode).toHaveBeenCalledWith(
+      mockConnection,
+      { nodePort: makeSetupConfig().node.port, secretKey: 'test-pub-key' },
+      expect.any(Function),
+    );
+  });
+
+  it('replies with success message when installation succeeds', async () => {
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.toLowerCase().includes('installed successfully'))).toBe(true);
+  });
+
+  it('replies with failure message including step name when installation fails', async () => {
+    mockInstallRemnawaveNode.mockResolvedValue({
+      success: false,
+      step: 'docker',
+      error: 'Network error',
+    });
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('docker') && r.includes('Network error'))).toBe(true);
+  });
+
+  it('replies with error and skips installation when fetching secret key fails', async () => {
+    const { createRemnawaveClient } = await import('../../remnawave/client.js');
+    vi.mocked(createRemnawaveClient).mockReturnValueOnce({
+      keygen: { getPubKey: vi.fn().mockRejectedValue(new Error('Unauthorized')) },
+      nodes: {} as never,
+      configProfiles: {} as never,
+    });
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('Unauthorized'))).toBe(true);
+    expect(mockInstallRemnawaveNode).not.toHaveBeenCalled();
   });
 });

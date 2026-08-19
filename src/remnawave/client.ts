@@ -1,5 +1,6 @@
 import { type ConfigProfilesApi, createConfigProfilesApi } from './config-profiles.js';
 import { createHttpClient } from './http.js';
+import { createKeygenApi, type KeygenApi } from './keygen.js';
 import { createNodesApi, type NodesApi } from './nodes.js';
 
 export type RemnawaveClientConfig = {
@@ -10,6 +11,7 @@ export type RemnawaveClientConfig = {
 export type RemnawaveClient = {
   nodes: NodesApi;
   configProfiles: ConfigProfilesApi;
+  keygen: KeygenApi;
 };
 
 export function createRemnawaveClient(config: RemnawaveClientConfig): RemnawaveClient {
@@ -18,5 +20,6 @@ export function createRemnawaveClient(config: RemnawaveClientConfig): RemnawaveC
   return {
     nodes: createNodesApi(http),
     configProfiles: createConfigProfilesApi(http),
+    keygen: createKeygenApi(http),
   };
 }
