@@ -5,6 +5,7 @@ const botConfig: BotConfig = {
   ssh: {
     port: Number(process.env.SSH_PORT ?? 22),
     username: process.env.SSH_USERNAME ?? 'root',
+    newPort: Number(process.env.NEW_SSH_PORT ?? 1702),
   },
   panel: {
     url: process.env.PANEL_URL ?? '',

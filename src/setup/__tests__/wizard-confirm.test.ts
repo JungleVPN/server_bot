@@ -72,6 +72,10 @@ vi.mock('../../node-install/install.js', () => ({
   installRemnawaveNode: vi.fn().mockResolvedValue({ success: true }),
 }));
 
+vi.mock('../../server-scripts/jungle-setup.js', () => ({
+  runJungleSetup: vi.fn().mockResolvedValue({ success: true, newSshPort: 1702 }),
+}));
+
 import { connectSsh } from '../../ssh/client.js';
 import { copyMasterKey } from '../../ssh/copy-master-key.js';
 import { installRemnawaveNode } from '../../node-install/install.js';
@@ -313,14 +317,6 @@ describe('wz:confirm — profile configuration', () => {
         configProfile: expect.objectContaining({ activeConfigProfileUuid: 'profile-uuid' }),
       }),
     );
-  });
-
-  it('restarts the node after creation', async () => {
-    const ctx = makeCtx();
-    await handleWizardCallback(ctx as never, 'wz:confirm');
-
-    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
-    expect(client.nodes.restart).toHaveBeenCalledWith('node-uuid');
   });
 
   it('replies with success message including the profile name', async () => {

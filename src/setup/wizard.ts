@@ -4,6 +4,7 @@ import { config as botConfig } from '../config.js';
 import { installRemnawaveNode } from '../node-install/install.js';
 import { createRemnawaveClient } from '../remnawave/client.js';
 import { RemnawaveApiError } from '../remnawave/errors.js';
+import { runJungleSetup } from '../server-scripts/jungle-setup.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
 import { getXrayBalancerTemplate } from '../xray-template/balancer-template.js';
@@ -584,14 +585,18 @@ async function runPanelSetup(
       );
       await reply(`✅ <b>Xray JSON Template "${templateName}" created.</b>`);
     } catch (err) {
-      await reply(`⚠️ <b>Failed to create Xray JSON Template "${templateName}":</b> ${logApiError('subscriptionTemplates', err)} — hosts will be created without it.`);
+      await reply(
+        `⚠️ <b>Failed to create Xray JSON Template "${templateName}":</b> ${logApiError('subscriptionTemplates', err)} — hosts will be created without it.`,
+      );
       templateUuid = null;
     }
   }
 
   const inboundUuid = inboundUuids[0];
   if (!inboundUuid) {
-    await reply(`⚠️ <b>No inbounds found for profile "${profile.name}" — skipping host configuration.</b>`);
+    await reply(
+      `⚠️ <b>No inbounds found for profile "${profile.name}" — skipping host configuration.</b>`,
+    );
   } else {
     await reply('🌐 <b>Configuring hosts…</b>');
     for (const host of config.hosts) {
@@ -618,7 +623,7 @@ async function runPanelSetup(
     }
   }
 
-  await reply(
+  return await reply(
     `✅ <b>Profile configured!</b>\n\n` +
       `Profile: <code>${profile.name}</code>\n` +
       `Start the node when ready:\n` +
@@ -651,14 +656,29 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
     return;
   }
 
-  await reply('🔌 Connecting to server…');
+  // ── Phase 1: Panel API (no SSH needed) ────────────────────────────────────
+
+  let secretKey: string;
+  try {
+    secretKey = await remnawave.keygen.getPubKey();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await reply(`❌ <b>Failed to get node secret key:</b> ${message}`);
+    return;
+  }
+
+  await reply('⚙️ <b>Configuring Remnawave panel…</b>');
+  await runPanelSetup(remnawave, config, reply);
+
+  // ── Phase 2: SSH work ─────────────────────────────────────────────────────
+
+  await reply('🔌 <b>Connecting to server…</b>');
 
   try {
     const connection = await connectSsh(config.ssh);
     try {
       const { stdout } = await connection.exec('hostname');
-      const hostname = stdout.trim();
-      await reply(`✅ <b>SSH connection established!</b>\n\nServer: <code>${hostname}</code>`);
+      await reply(`✅ <b>SSH connected!</b> Server: <code>${stdout.trim()}</code>`);
 
       const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
       if (keyResult.success) {
@@ -668,16 +688,6 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
       }
 
       await reply('📡 <b>Installing Remnawave Node…</b>');
-
-      let secretKey: string;
-      try {
-        secretKey = await remnawave.keygen.getPubKey();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        await reply(`❌ <b>Failed to get node secret key:</b> ${message}`);
-        return;
-      }
-
       const installResult = await installRemnawaveNode(
         connection,
         { nodePort: config.node.port, secretKey },
@@ -687,7 +697,7 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
       if (installResult.success) {
         await reply(
           '✅ <b>Remnawave Node installed successfully!</b>\n\n' +
-            'The docker-compose.yml has been written to <code>/opt/remnanode/docker-compose.yml</code>.',
+            'docker-compose.yml written to <code>/opt/remnanode/</code>.',
         );
       } else {
         await reply(
@@ -696,8 +706,25 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         return;
       }
 
-      await reply('⚙️ <b>Configuring profile and node…</b>');
-      await runPanelSetup(remnawave, config, reply);
+      await reply('🌿 <b>Running Jungle server scripts…</b>');
+      const bc = getBotConfig();
+      try {
+        const jungleResult = await runJungleSetup(connection, config.ssh, bc.ssh.newPort, reply);
+        if (jungleResult.success) {
+          await reply(
+            `✅ <b>All done!</b>\n\nServer scripts complete.\n` +
+              `SSH port is now <code>${jungleResult.newSshPort}</code>.`,
+          );
+        } else {
+          await reply(
+            `❌ <b>Jungle setup failed at step "${jungleResult.step}":</b>\n${jungleResult.error}`,
+          );
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('[jungle-setup] unexpected throw:', err);
+        await reply(`❌ <b>Jungle setup error:</b> ${message}`);
+      }
     } finally {
       connection.disconnect();
     }

@@ -38,8 +38,13 @@ export function createBot(): Bot {
     }
   });
 
-  bot.catch((err) => {
+  bot.catch(async (err) => {
     console.error('Bot error:', err);
+    try {
+      await err.ctx.reply('❌ An unexpected error occurred. Check the server logs.');
+    } catch {
+      // ignore secondary send failure
+    }
   });
 
   return bot;
