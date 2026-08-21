@@ -76,10 +76,10 @@ vi.mock('../../server-scripts/jungle-setup.js', () => ({
   runJungleSetup: vi.fn().mockResolvedValue({ success: true, newSshPort: 1702 }),
 }));
 
-import { connectSsh } from '../../ssh/client.js';
-import { copyMasterKey } from '../../ssh/copy-master-key.js';
 import { installRemnawaveNode } from '../../node-install/install.js';
 import { createRemnawaveClient } from '../../remnawave/client.js';
+import { connectSsh } from '../../ssh/client.js';
+import { copyMasterKey } from '../../ssh/copy-master-key.js';
 import { buildFinalConfig, getSession, saveConfirmedConfig } from '../state.js';
 
 const mockConnectSsh = vi.mocked(connectSsh);
@@ -95,7 +95,7 @@ function makeSetupConfig(): SetupConfig {
   return {
     ssh: { host: '1.2.3.4', port: 22, username: 'root', password: 's3cr3t' },
     panel: { url: 'http://panel.local', apiToken: 'tok' },
-    node: { name: 'node-1', address: '1.2.3.4', port: 2222, countryCode: 'DE' },
+    node: { name: 'node-1', address: '1.2.3.4', port: 2222, countryCode: 'DE', type: 'PRIMARY' },
     configProfile: { name: 'my-profile' },
     hosts: [],
     squads: [],
@@ -385,6 +385,21 @@ describe('wz:confirm — host configuration', () => {
     );
   });
 
+  it('tags the host with the node role selected in the wizard', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'FALLBACK' },
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: ['DE_FALLBACK'] }),
+    );
+  });
+
   it('creates the host with isHidden and overrideSniFromAddress set to true', async () => {
     mockBuildFinalConfig.mockReturnValueOnce({
       ...makeSetupConfig(),
@@ -484,7 +499,11 @@ describe('wz:confirm — host configuration', () => {
     mockCreateRemnawaveClient.mockReturnValueOnce(client);
 
     const replies: string[] = [];
-    Object.assign(ctx, { reply: vi.fn(async (text: string) => { replies.push(text); }) });
+    Object.assign(ctx, {
+      reply: vi.fn(async (text: string) => {
+        replies.push(text);
+      }),
+    });
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
     expect(replies.some((r) => r.includes('DE Host 1') && r.includes('failed'))).toBe(true);
@@ -524,7 +543,9 @@ describe('wz:confirm — xray balancer template creation', () => {
     const ctx = makeCtx();
     const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
     vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
-    vi.mocked(client.subscriptionTemplates.create).mockResolvedValue('550e8400-e29b-41d4-a716-446655440099');
+    vi.mocked(client.subscriptionTemplates.create).mockResolvedValue(
+      '550e8400-e29b-41d4-a716-446655440099',
+    );
     mockCreateRemnawaveClient.mockReturnValueOnce(client);
 
     await handleWizardCallback(ctx as never, 'wz:confirm');
@@ -543,7 +564,9 @@ describe('wz:confirm — xray balancer template creation', () => {
     const ctx = makeCtx();
     const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
     vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
-    vi.mocked(client.subscriptionTemplates.create).mockResolvedValue('550e8400-e29b-41d4-a716-446655440077');
+    vi.mocked(client.subscriptionTemplates.create).mockResolvedValue(
+      '550e8400-e29b-41d4-a716-446655440077',
+    );
     mockCreateRemnawaveClient.mockReturnValueOnce(client);
 
     await handleWizardCallback(ctx as never, 'wz:confirm');

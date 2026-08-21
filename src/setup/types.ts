@@ -1,3 +1,5 @@
+import type { NodeType } from './node-naming.js';
+
 export type SshConfig = {
   host: string;
   port: number;
@@ -15,6 +17,7 @@ export type NodeConfig = {
   address: string;
   port: number;
   countryCode: string;
+  type: NodeType;
 };
 
 export type ConfigProfileConfig = {
@@ -52,10 +55,10 @@ export type WizardStep =
   | 'ssh_password'
   | 'panel_url'
   | 'panel_token'
-  | 'node_name'
   | 'node_address'
   | 'node_port'
   | 'node_country'
+  | 'node_type'
   | 'config_profile_name'
   | 'host_remark'
   | 'host_address'

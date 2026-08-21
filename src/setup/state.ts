@@ -54,6 +54,7 @@ export function buildFinalConfig(session: WizardSession): SetupConfig | null {
     !node.address ||
     node.port == null ||
     !node.countryCode ||
+    !node.type ||
     !configProfile?.name ||
     !serviceUser ||
     serviceUser.create == null
@@ -69,6 +70,7 @@ export function buildFinalConfig(session: WizardSession): SetupConfig | null {
       address: node.address,
       port: node.port,
       countryCode: node.countryCode,
+      type: node.type,
     },
     configProfile: { name: configProfile.name },
     hosts,

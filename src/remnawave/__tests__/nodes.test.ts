@@ -1,6 +1,7 @@
 import {
   CreateNodeCommand,
   EnableNodeCommand,
+  GetAllNodesCommand,
   RestartNodeCommand,
   UpdateNodeCommand,
 } from '@remnawave/backend-contract';
@@ -179,6 +180,40 @@ describe('createNodesApi', () => {
       const api = createNodesApi(http);
 
       await expect(api.update({ uuid: 'bad-uuid' })).rejects.toThrow('Validation error');
+    });
+  });
+
+  describe('list', () => {
+    it('sends GET to the nodes endpoint', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [makeNodeRaw()] }),
+      });
+      const api = createNodesApi(http);
+
+      await api.list();
+
+      expect(http.get).toHaveBeenCalledWith(GetAllNodesCommand.url);
+    });
+
+    it('returns the parsed list of nodes', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [makeNodeRaw()] }),
+      });
+      const api = createNodesApi(http);
+
+      const result = await api.list();
+
+      expect(result).toHaveLength(1);
+      expect(result[0]?.name).toBe('test-node');
+    });
+
+    it('propagates http errors', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockRejectedValue(new Error('API error')),
+      });
+      const api = createNodesApi(http);
+
+      await expect(api.list()).rejects.toThrow('API error');
     });
   });
 

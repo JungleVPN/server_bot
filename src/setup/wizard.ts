@@ -8,6 +8,7 @@ import { runJungleSetup } from '../server-scripts/jungle-setup.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
 import { getXrayBalancerTemplate } from '../xray-template/balancer-template.js';
+import { type NodeType, resolveNodeName } from './node-naming.js';
 import {
   advanceStep,
   buildFinalConfig,
@@ -30,10 +31,6 @@ function isValidCountryCode(value: string): boolean {
 
 function isValidProfileName(value: string): boolean {
   return /^[A-Za-z0-9_\s-]{2,30}$/.test(value);
-}
-
-function isValidNodeName(value: string): boolean {
-  return value.length >= 3 && value.length <= 30;
 }
 
 function isValidSquadName(value: string): boolean {
@@ -75,19 +72,29 @@ async function sendPanelTokenPrompt(ctx: Context): Promise<void> {
   );
 }
 
-async function sendNodeNamePrompt(ctx: Context): Promise<void> {
-  await sendPrompt(ctx, '📡 <b>Node [1/2]</b>\n\nEnter the node display name (3–30 characters):');
-}
-
 async function sendNodeCountryPrompt(ctx: Context, address: string): Promise<void> {
   const bc = getBotConfig();
   const kb = new InlineKeyboard().text('Use default (XX)', 'wz:def');
   await sendPrompt(
     ctx,
-    '📡 <b>Node [2/2]</b>\n\n' +
+    '📡 <b>Node [1/2]</b>\n\n' +
       `Address: <code>${address}</code> (same as server)\n` +
       `Port: <code>${bc.node.port}</code>\n\n` +
       'Enter the 2-letter country code (e.g. <code>DE</code>, <code>NL</code>), or use the default:',
+    kb,
+  );
+}
+
+async function sendNodeTypePrompt(ctx: Context, countryCode: string): Promise<void> {
+  const kb = new InlineKeyboard()
+    .text('Primary', 'wz:primary')
+    .text('Fallback', 'wz:fallback')
+    .text('Bridge', 'wz:bridge');
+  await sendPrompt(
+    ctx,
+    '📡 <b>Node [2/2]</b>\n\n' +
+      `Country: <code>${countryCode}</code>\n\n` +
+      'Select the node role — this determines the node name (e.g. <code>DE_PRIMARY</code>):',
     kb,
   );
 }
@@ -175,7 +182,8 @@ function buildSummary(session: WizardSession): string {
     `  Name: <code>${node?.name ?? '—'}</code>\n` +
     `  Address: <code>${node?.address ?? '—'}</code>\n` +
     `  Port: <code>${node?.port ?? '—'}</code>\n` +
-    `  Country: <code>${node?.countryCode ?? '—'}</code>\n\n` +
+    `  Country: <code>${node?.countryCode ?? '—'}</code>\n` +
+    `  Role: <code>${node?.type ?? '—'}</code>\n\n` +
     '<b>📋 Config Profile</b>\n' +
     `  Name: <code>${configProfile?.name ?? '—'}</code>\n\n` +
     `<b>🌐 Hosts (${hosts.length})</b>\n${hostsText}\n\n` +
@@ -251,17 +259,23 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       const bc = getBotConfig();
       patchConfig(userId, { ssh: { ...session.config.ssh, password: text } });
 
+      const address = session.config.ssh?.host ?? '';
+
       if (bc.panel.apiToken) {
         patchConfig(userId, {
           panel: { url: bc.panel.url, apiToken: bc.panel.apiToken },
+          node: { address, port: bc.node.port },
         });
-        advanceStep(userId, 'node_name');
+        advanceStep(userId, 'node_country');
         await ctx.reply(`✓ Panel: <code>${bc.panel.url}</code> (token configured)`, {
           parse_mode: 'HTML',
         });
-        await sendNodeNamePrompt(ctx);
+        await sendNodeCountryPrompt(ctx, address);
       } else {
-        patchConfig(userId, { panel: { url: bc.panel.url } });
+        patchConfig(userId, {
+          panel: { url: bc.panel.url },
+          node: { address, port: bc.node.port },
+        });
         advanceStep(userId, 'panel_token');
         await sendPanelTokenPrompt(ctx);
       }
@@ -275,23 +289,8 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       }
       patchConfig(userId, { panel: { ...session.config.panel, apiToken: text } });
       setPanelApiToken(text);
-      advanceStep(userId, 'node_name');
-      await sendNodeNamePrompt(ctx);
-      break;
-    }
-
-    case 'node_name': {
-      if (!isValidNodeName(text)) {
-        await ctx.reply('❌ Node name must be 3–30 characters.');
-        return;
-      }
-      const bc = getBotConfig();
-      const address = session.config.ssh?.host ?? '';
-      patchConfig(userId, {
-        node: { name: text, address, port: bc.node.port },
-      });
       advanceStep(userId, 'node_country');
-      await sendNodeCountryPrompt(ctx, address);
+      await sendNodeCountryPrompt(ctx, session.config.node?.address ?? '');
       break;
     }
 
@@ -300,9 +299,10 @@ export async function handleWizardText(ctx: Context): Promise<void> {
         await ctx.reply('❌ Invalid country code. Must be exactly 2 letters (e.g. DE, NL, US).');
         return;
       }
-      patchConfig(userId, { node: { ...session.config.node, countryCode: text.toUpperCase() } });
-      advanceStep(userId, 'config_profile_name');
-      await sendConfigProfileNamePrompt(ctx);
+      const countryCode = text.toUpperCase();
+      patchConfig(userId, { node: { ...session.config.node, countryCode } });
+      advanceStep(userId, 'node_type');
+      await sendNodeTypePrompt(ctx, countryCode);
       break;
     }
 
@@ -343,7 +343,8 @@ export async function handleWizardText(ctx: Context): Promise<void> {
     case 'host_more':
     case 'squad_prompt':
     case 'squad_more':
-    case 'service_user_prompt': {
+    case 'service_user_prompt':
+    case 'node_type': {
       await ctx.reply('👆 Please use the buttons to answer.');
       break;
     }
@@ -416,6 +417,13 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
     return;
   }
 
+  if (data === 'wz:primary' || data === 'wz:fallback' || data === 'wz:bridge') {
+    const nodeType: NodeType =
+      data === 'wz:primary' ? 'PRIMARY' : data === 'wz:fallback' ? 'FALLBACK' : 'BRIDGE';
+    await handleNodeType(userId, session, ctx, nodeType);
+    return;
+  }
+
   if (data === 'wz:confirm') {
     await handleConfirm(userId, session, ctx);
     return;
@@ -431,8 +439,8 @@ async function handleDefault(userId: number, session: WizardSession, ctx: Contex
   switch (session.step) {
     case 'node_country': {
       patchConfig(userId, { node: { ...session.config.node, countryCode: 'XX' } });
-      advanceStep(userId, 'config_profile_name');
-      await sendConfigProfileNamePrompt(ctx);
+      advanceStep(userId, 'node_type');
+      await sendNodeTypePrompt(ctx, 'XX');
       break;
     }
     case 'service_user_name': {
@@ -444,6 +452,38 @@ async function handleDefault(userId: number, session: WizardSession, ctx: Contex
       await ctx.reply('❌ No default available for this step.');
     }
   }
+}
+
+async function handleNodeType(
+  userId: number,
+  session: WizardSession,
+  ctx: Context,
+  nodeType: NodeType,
+): Promise<void> {
+  const countryCode = session.config.node?.countryCode;
+  const panel = session.config.panel;
+  if (!countryCode || !panel?.url || !panel.apiToken) {
+    await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
+    return;
+  }
+
+  let name = `${countryCode}_${nodeType}`;
+  try {
+    const remnawave = createRemnawaveClient({ baseUrl: panel.url, apiToken: panel.apiToken });
+    const existingNodes = await remnawave.nodes.list();
+    name = resolveNodeName(
+      countryCode,
+      nodeType,
+      existingNodes.map((n) => n.name),
+    );
+  } catch (err) {
+    console.error('[handleNodeType] failed to list existing nodes:', err);
+  }
+
+  patchConfig(userId, { node: { ...session.config.node, name, type: nodeType } });
+  advanceStep(userId, 'config_profile_name');
+  await ctx.reply(`✓ Node name: <code>${name}</code>`, { parse_mode: 'HTML' });
+  await sendConfigProfileNamePrompt(ctx);
 }
 
 async function handleYes(userId: number, session: WizardSession, ctx: Context): Promise<void> {
@@ -610,7 +650,7 @@ async function runPanelSetup(
             configProfileInboundUuid: inboundUuid,
           },
           sni: host.address,
-          tags: [`${countryCode}_PRIMARY`],
+          tags: [`${countryCode}_${config.node.type}`],
           isHidden: true,
           overrideSniFromAddress: true,
           isDisabled: false,
