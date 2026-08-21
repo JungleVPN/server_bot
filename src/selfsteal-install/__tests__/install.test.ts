@@ -23,6 +23,7 @@ function successExec() {
   return makeExec([
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
   ]);
 }
 
@@ -32,16 +33,51 @@ describe('installSelfsteal — success', () => {
     expect(result).toEqual({ success: true });
   });
 
-  it('makes exactly 2 exec calls', async () => {
+  it('makes exactly 3 exec calls', async () => {
     const exec = successExec();
     await installSelfsteal(makeConnection(exec), config, noopProgress());
-    expect(exec).toHaveBeenCalledTimes(2);
+    expect(exec).toHaveBeenCalledTimes(3);
   });
 
-  it('reports progress twice', async () => {
+  it('reports progress 3 times', async () => {
     const onProgress = noopProgress();
     await installSelfsteal(makeConnection(successExec()), config, onProgress);
-    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(onProgress).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('installSelfsteal — symlinking the selfsteal command', () => {
+  it('symlinks /root/selfsteal.sh to /usr/local/bin/selfsteal', async () => {
+    const exec = successExec();
+    await installSelfsteal(makeConnection(exec), config, noopProgress());
+    const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
+    expect(
+      commands.some(
+        (cmd) => cmd.includes('ln -sf') && cmd.includes('/root/selfsteal.sh') && cmd.includes('/usr/local/bin/selfsteal'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not fail the overall install when the symlink fails', async () => {
+    const exec = makeExec([
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Permission denied', exitCode: 1 },
+    ]);
+    const result = await installSelfsteal(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({ success: true });
+  });
+
+  it('reports a warning when the symlink fails', async () => {
+    const exec = makeExec([
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Permission denied', exitCode: 1 },
+    ]);
+    const onProgress = noopProgress();
+    await installSelfsteal(makeConnection(exec), config, onProgress);
+    const messages = vi.mocked(onProgress).mock.calls.map(([msg]) => msg);
+    expect(messages.some((msg) => msg.toLowerCase().includes('selfsteal'))).toBe(true);
   });
 });
 

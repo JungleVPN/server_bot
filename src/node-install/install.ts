@@ -128,6 +128,14 @@ export async function installRemnawaveNode(
     await onProgress(
       `⚠️ Could not fetch remnanode.sh for manual use: ${scriptResult.stderr || 'unknown error'}`,
     );
+  } else {
+    await onProgress('🔗 Linking remnanode command…');
+    const symlinkResult = await connection.exec('ln -sf /root/remnanode.sh /usr/local/bin/remnanode');
+    if (symlinkResult.exitCode !== 0) {
+      await onProgress(
+        `⚠️ Could not link the remnanode command: ${symlinkResult.stderr || 'unknown error'}`,
+      );
+    }
   }
 
   return { success: true };

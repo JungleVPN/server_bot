@@ -19,7 +19,7 @@ function noopProgress() {
   return vi.fn(async (_msg: string) => {});
 }
 
-// When docker is installed: which docker ✓, mkdir ✓, compose ✓, .env ✓, up -d ✓, verify running ✓, fetch script ✓ = 7 calls
+// When docker is installed: which docker ✓, mkdir ✓, compose ✓, .env ✓, up -d ✓, verify running ✓, fetch script ✓, symlink ✓ = 8 calls
 function dockerInstalledExec() {
   return makeExec([
     { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
@@ -29,10 +29,11 @@ function dockerInstalledExec() {
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: 'true', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
   ]);
 }
 
-// When docker is missing: which docker ✗, install ✓, mkdir ✓, compose ✓, .env ✓, up -d ✓, verify running ✓, fetch script ✓ = 8 calls
+// When docker is missing: which docker ✗, install ✓, mkdir ✓, compose ✓, .env ✓, up -d ✓, verify running ✓, fetch script ✓, symlink ✓ = 9 calls
 function dockerNotInstalledExec() {
   return makeExec([
     { stdout: '', stderr: '', exitCode: 1 },
@@ -42,6 +43,7 @@ function dockerNotInstalledExec() {
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: 'true', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
   ]);
 }
@@ -59,16 +61,16 @@ describe('installRemnawaveNode — Docker already installed', () => {
     expect(commands.every((cmd) => !cmd.includes('get.docker.com'))).toBe(true);
   });
 
-  it('makes exactly 7 exec calls', async () => {
+  it('makes exactly 8 exec calls', async () => {
     const exec = dockerInstalledExec();
     await installRemnawaveNode(makeConnection(exec), config, noopProgress());
-    expect(exec).toHaveBeenCalledTimes(7);
+    expect(exec).toHaveBeenCalledTimes(8);
   });
 
-  it('reports progress 7 times', async () => {
+  it('reports progress 8 times', async () => {
     const onProgress = noopProgress();
     await installRemnawaveNode(makeConnection(dockerInstalledExec()), config, onProgress);
-    expect(onProgress).toHaveBeenCalledTimes(7);
+    expect(onProgress).toHaveBeenCalledTimes(8);
   });
 });
 
@@ -85,16 +87,16 @@ describe('installRemnawaveNode — Docker not installed', () => {
     expect(commands.some((cmd) => cmd.includes('get.docker.com'))).toBe(true);
   });
 
-  it('makes exactly 8 exec calls', async () => {
+  it('makes exactly 9 exec calls', async () => {
     const exec = dockerNotInstalledExec();
     await installRemnawaveNode(makeConnection(exec), config, noopProgress());
-    expect(exec).toHaveBeenCalledTimes(8);
+    expect(exec).toHaveBeenCalledTimes(9);
   });
 
-  it('reports progress 8 times', async () => {
+  it('reports progress 9 times', async () => {
     const onProgress = noopProgress();
     await installRemnawaveNode(makeConnection(dockerNotInstalledExec()), config, onProgress);
-    expect(onProgress).toHaveBeenCalledTimes(8);
+    expect(onProgress).toHaveBeenCalledTimes(9);
   });
 });
 
@@ -272,6 +274,65 @@ describe('installRemnawaveNode — fetching the management script for manual use
     await installRemnawaveNode(makeConnection(exec), config, onProgress);
     const messages = vi.mocked(onProgress).mock.calls.map(([msg]) => msg);
     expect(messages.some((msg) => msg.toLowerCase().includes('remnanode.sh'))).toBe(true);
+  });
+
+  it('does not attempt to symlink the command when the script download fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'true', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Network unreachable', exitCode: 1 },
+    ]);
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(exec).toHaveBeenCalledTimes(7);
+  });
+});
+
+describe('installRemnawaveNode — symlinking the remnanode command', () => {
+  it('symlinks /root/remnanode.sh to /usr/local/bin/remnanode', async () => {
+    const exec = dockerInstalledExec();
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
+    expect(
+      commands.some(
+        (cmd) => cmd.includes('ln -sf') && cmd.includes('/root/remnanode.sh') && cmd.includes('/usr/local/bin/remnanode'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not fail the overall install when the symlink fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'true', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Permission denied', exitCode: 1 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({ success: true });
+  });
+
+  it('reports a warning when the symlink fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'true', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Permission denied', exitCode: 1 },
+    ]);
+    const onProgress = noopProgress();
+    await installRemnawaveNode(makeConnection(exec), config, onProgress);
+    const messages = vi.mocked(onProgress).mock.calls.map(([msg]) => msg);
+    expect(messages.some((msg) => msg.toLowerCase().includes('remnanode'))).toBe(true);
   });
 });
 

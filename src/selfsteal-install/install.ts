@@ -46,5 +46,13 @@ export async function installSelfsteal(
     };
   }
 
+  await onProgress('🔗 Linking selfsteal command…');
+  const symlinkResult = await connection.exec('ln -sf /root/selfsteal.sh /usr/local/bin/selfsteal');
+  if (symlinkResult.exitCode !== 0) {
+    await onProgress(
+      `⚠️ Could not link the selfsteal command: ${symlinkResult.stderr || 'unknown error'}`,
+    );
+  }
+
   return { success: true };
 }
