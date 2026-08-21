@@ -1,7 +1,16 @@
 import { type ConfigProfilesApi, createConfigProfilesApi } from './config-profiles.js';
+import { createHostsApi, type HostsApi } from './hosts.js';
 import { createHttpClient } from './http.js';
+import {
+  createInternalSquadsApi,
+  type InternalSquadsApi,
+} from './internal-squads.js';
 import { createKeygenApi, type KeygenApi } from './keygen.js';
 import { createNodesApi, type NodesApi } from './nodes.js';
+import {
+  createSubscriptionTemplatesApi,
+  type SubscriptionTemplatesApi,
+} from './subscription-templates.js';
 
 export type RemnawaveClientConfig = {
   baseUrl: string;
@@ -12,6 +21,9 @@ export type RemnawaveClient = {
   nodes: NodesApi;
   configProfiles: ConfigProfilesApi;
   keygen: KeygenApi;
+  hosts: HostsApi;
+  subscriptionTemplates: SubscriptionTemplatesApi;
+  internalSquads: InternalSquadsApi;
 };
 
 export function createRemnawaveClient(config: RemnawaveClientConfig): RemnawaveClient {
@@ -21,5 +33,8 @@ export function createRemnawaveClient(config: RemnawaveClientConfig): RemnawaveC
     nodes: createNodesApi(http),
     configProfiles: createConfigProfilesApi(http),
     keygen: createKeygenApi(http),
+    hosts: createHostsApi(http),
+    subscriptionTemplates: createSubscriptionTemplatesApi(http),
+    internalSquads: createInternalSquadsApi(http),
   };
 }

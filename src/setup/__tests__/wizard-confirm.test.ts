@@ -34,7 +34,12 @@ vi.mock('../../bot-config/store.js', () => ({
 }));
 
 vi.mock('../../config.js', () => ({
-  config: { botToken: 'test', adminIds: [], masterSshKeyPath: '/home/test/.ssh/master' },
+  config: {
+    botToken: 'test',
+    adminIds: [],
+    masterSshKeyPath: '/home/test/.ssh/master',
+    adminSquadUuid: '255bc730-3953-476d-a6b9-aeed91f79df7',
+  },
 }));
 
 vi.mock('../../remnawave/client.js', () => ({
@@ -47,6 +52,18 @@ vi.mock('../../remnawave/client.js', () => ({
     configProfiles: {
       createFromTemplate: vi.fn().mockResolvedValue({ uuid: 'profile-uuid', name: 'my-profile' }),
       getInboundUuids: vi.fn().mockResolvedValue(['inbound-uuid-1', 'inbound-uuid-2']),
+    },
+    hosts: {
+      create: vi.fn().mockResolvedValue({}),
+    },
+    subscriptionTemplates: {
+      findUuidByName: vi.fn().mockResolvedValue('550e8400-e29b-41d4-a716-446655440099'),
+      create: vi.fn().mockResolvedValue('550e8400-e29b-41d4-a716-446655440099'),
+      updateJson: vi.fn().mockResolvedValue(undefined),
+    },
+    internalSquads: {
+      getInboundUuids: vi.fn().mockResolvedValue([]),
+      updateInbounds: vi.fn().mockResolvedValue(undefined),
     },
   })),
 }));
@@ -241,6 +258,9 @@ describe('wz:confirm — Remnawave Node installation', () => {
       keygen: { getPubKey: vi.fn().mockRejectedValue(new Error('Unauthorized')) },
       nodes: {} as never,
       configProfiles: {} as never,
+      hosts: {} as never,
+      subscriptionTemplates: {} as never,
+      internalSquads: {} as never,
     });
     const replies: string[] = [];
     const ctx = makeCtx(replies);
@@ -312,7 +332,7 @@ describe('wz:confirm — profile configuration', () => {
   });
 
   it('replies with failure message when profile creation fails', async () => {
-    const client = mockCreateRemnawaveClient();
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
     vi.mocked(client.configProfiles.createFromTemplate).mockRejectedValue(
       new Error('Keygen unavailable'),
     );
@@ -322,5 +342,299 @@ describe('wz:confirm — profile configuration', () => {
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
     expect(replies.some((r) => r.includes('Keygen unavailable'))).toBe(true);
+  });
+});
+
+describe('wz:confirm — host configuration', () => {
+  it('looks up the xray template using the country code from the node config', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.subscriptionTemplates.findUuidByName).toHaveBeenCalledWith('DE_Balancer');
+  });
+
+  it('creates one host per entry in config.hosts', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [
+        { remark: 'NL Host 1', address: 'nl1.example.com' },
+        { remark: 'NL Host 2', address: 'nl2.example.com' },
+      ],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('creates the host with remark, address as SNI, port 443, and the country tag', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        remark: 'DE Host',
+        address: 'de.example.com',
+        sni: 'de.example.com',
+        port: 443,
+        tags: ['DE_PRIMARY'],
+      }),
+    );
+  });
+
+  it('creates the host with isHidden and overrideSniFromAddress set to true', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isHidden: true,
+        overrideSniFromAddress: true,
+        isDisabled: false,
+      }),
+    );
+  });
+
+  it('creates the host with the profile UUID and first inbound UUID', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inbound: {
+          configProfileUuid: 'profile-uuid',
+          configProfileInboundUuid: 'inbound-uuid-1',
+        },
+      }),
+    );
+  });
+
+  it('creates the host with the xray template UUID when template is found', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440099',
+      }),
+    );
+  });
+
+  it('creates the host without xray template UUID when both lookup and creation fail', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
+    vi.mocked(client.subscriptionTemplates.create).mockRejectedValue(new Error('Forbidden'));
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.not.objectContaining({ xrayJsonTemplateUuid: expect.anything() }),
+    );
+  });
+
+  it('replies with success per host created', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('DE Host'))).toBe(true);
+  });
+
+  it('replies with per-host error and continues when a single host create fails', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [
+        { remark: 'DE Host 1', address: 'de1.example.com' },
+        { remark: 'DE Host 2', address: 'de2.example.com' },
+      ],
+    });
+    const ctx = makeCtx();
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.hosts.create)
+      .mockRejectedValueOnce(new Error('host create failed'))
+      .mockResolvedValueOnce({} as never);
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+
+    const replies: string[] = [];
+    Object.assign(ctx, { reply: vi.fn(async (text: string) => { replies.push(text); }) });
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('DE Host 1') && r.includes('failed'))).toBe(true);
+    expect(client.hosts.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips host creation when there are no hosts in the config', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('wz:confirm — xray balancer template creation', () => {
+  it('does not create a template when one already exists', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.subscriptionTemplates.create).not.toHaveBeenCalled();
+  });
+
+  it('creates the template when findUuidByName returns null', async () => {
+    const ctx = makeCtx();
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(client.subscriptionTemplates.create).toHaveBeenCalledWith('DE_Balancer', 'XRAY_JSON');
+  });
+
+  it('sets the template json after creating it', async () => {
+    const ctx = makeCtx();
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
+    vi.mocked(client.subscriptionTemplates.create).mockResolvedValue('550e8400-e29b-41d4-a716-446655440099');
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(client.subscriptionTemplates.updateJson).toHaveBeenCalledWith(
+      '550e8400-e29b-41d4-a716-446655440099',
+      expect.objectContaining({ remnawave: expect.any(Object) }),
+    );
+  });
+
+  it('uses the newly created template UUID for hosts', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
+    vi.mocked(client.subscriptionTemplates.create).mockResolvedValue('550e8400-e29b-41d4-a716-446655440077');
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440077' }),
+    );
+  });
+
+  it('replies with a warning and continues without template uuid when creation fails', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.subscriptionTemplates.findUuidByName).mockResolvedValue(null);
+    vi.mocked(client.subscriptionTemplates.create).mockRejectedValue(new Error('Forbidden'));
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.toLowerCase().includes('failed') || r.includes('⚠️'))).toBe(true);
+    expect(client.hosts.create).toHaveBeenCalled();
+  });
+});
+
+describe('wz:confirm — admin squad update', () => {
+  it('fetches existing inbounds from the admin squad', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.internalSquads.getInboundUuids).toHaveBeenCalledWith(
+      '255bc730-3953-476d-a6b9-aeed91f79df7',
+    );
+  });
+
+  it('updates the admin squad with the merged inbound UUIDs', async () => {
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.internalSquads.getInboundUuids).mockResolvedValue([
+      '550e8400-e29b-41d4-a716-000000000001',
+    ]);
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(client.internalSquads.updateInbounds).toHaveBeenCalledWith(
+      '255bc730-3953-476d-a6b9-aeed91f79df7',
+      expect.arrayContaining([
+        '550e8400-e29b-41d4-a716-000000000001',
+        'inbound-uuid-1',
+        'inbound-uuid-2',
+      ]),
+    );
+  });
+
+  it('deduplicates inbound UUIDs before updating', async () => {
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.internalSquads.getInboundUuids).mockResolvedValue(['inbound-uuid-1']);
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const calls = vi.mocked(client.internalSquads.updateInbounds).mock.calls;
+    const updatedList = calls[0]?.[1] ?? [];
+    const unique = [...new Set(updatedList)];
+    expect(updatedList).toEqual(unique);
+  });
+
+  it('replies with success after updating the admin squad', async () => {
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.toLowerCase().includes('squad'))).toBe(true);
+  });
+
+  it('replies with a warning when the squad update fails', async () => {
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.internalSquads.getInboundUuids).mockRejectedValue(new Error('Forbidden'));
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('⚠️') && r.toLowerCase().includes('squad'))).toBe(true);
   });
 });

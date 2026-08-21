@@ -6,6 +6,7 @@ import { createRemnawaveClient } from '../remnawave/client.js';
 import { RemnawaveApiError } from '../remnawave/errors.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
+import { getXrayBalancerTemplate } from '../xray-template/balancer-template.js';
 import {
   advanceStep,
   buildFinalConfig,
@@ -556,6 +557,66 @@ async function runPanelSetup(
   //   await reply(`❌ <b>Restart node failed:</b> ${logApiError('nodes.restart', err)}`);
   //   return;
   // }
+
+  const adminSquadUuid = botConfig.adminSquadUuid;
+  if (adminSquadUuid) {
+    try {
+      const existingUuids = await remnawave.internalSquads.getInboundUuids(adminSquadUuid);
+      const merged = [...new Set([...existingUuids, ...inboundUuids])];
+      await remnawave.internalSquads.updateInbounds(adminSquadUuid, merged);
+      await reply('✅ <b>Admin squad updated with new profile inbounds.</b>');
+    } catch (err) {
+      await reply(`⚠️ <b>Failed to update admin squad:</b> ${logApiError('internalSquads', err)}`);
+    }
+  }
+
+  const countryCode = config.node.countryCode.toUpperCase();
+  const templateName = `${countryCode}_Balancer`;
+  let templateUuid = await remnawave.subscriptionTemplates.findUuidByName(templateName);
+
+  if (!templateUuid) {
+    try {
+      await reply(`📄 <b>Creating Xray JSON Template "${templateName}"…</b>`);
+      templateUuid = await remnawave.subscriptionTemplates.create(templateName, 'XRAY_JSON');
+      await remnawave.subscriptionTemplates.updateJson(
+        templateUuid,
+        getXrayBalancerTemplate({ countryCode }),
+      );
+      await reply(`✅ <b>Xray JSON Template "${templateName}" created.</b>`);
+    } catch (err) {
+      await reply(`⚠️ <b>Failed to create Xray JSON Template "${templateName}":</b> ${logApiError('subscriptionTemplates', err)} — hosts will be created without it.`);
+      templateUuid = null;
+    }
+  }
+
+  const inboundUuid = inboundUuids[0];
+  if (!inboundUuid) {
+    await reply(`⚠️ <b>No inbounds found for profile "${profile.name}" — skipping host configuration.</b>`);
+  } else {
+    await reply('🌐 <b>Configuring hosts…</b>');
+    for (const host of config.hosts) {
+      try {
+        await remnawave.hosts.create({
+          remark: host.remark,
+          address: host.address,
+          port: 443,
+          inbound: {
+            configProfileUuid: profile.uuid,
+            configProfileInboundUuid: inboundUuid,
+          },
+          sni: host.address,
+          tags: [`${countryCode}_PRIMARY`],
+          isHidden: true,
+          overrideSniFromAddress: true,
+          isDisabled: false,
+          ...(templateUuid ? { xrayJsonTemplateUuid: templateUuid } : {}),
+        });
+        await reply(`✅ <b>Host configured:</b> <code>${host.remark}</code>`);
+      } catch (err) {
+        await reply(`❌ <b>Host "${host.remark}" failed:</b> ${logApiError('hosts.create', err)}`);
+      }
+    }
+  }
 
   await reply(
     `✅ <b>Profile configured!</b>\n\n` +
