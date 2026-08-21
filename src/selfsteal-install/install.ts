@@ -36,7 +36,7 @@ export async function installSelfsteal(
 
   await onProgress('🚀 Installing selfsteal (Caddy, Reality masking)…');
   const installResult = await connection.exec(
-    `${SELFSTEAL_SCRIPT_PATH} --force --domain ${config.domain} --port ${config.port} install`,
+    `TERM=xterm ${SELFSTEAL_SCRIPT_PATH} --force --domain ${config.domain} --port ${config.port} install`,
   );
   if (installResult.exitCode !== 0) {
     return {

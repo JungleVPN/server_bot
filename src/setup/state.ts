@@ -1,7 +1,15 @@
-import type { SetupConfig, WizardConfig, WizardSession, WizardStep } from './types.js';
+import type {
+  ConfirmPhase,
+  ConfirmProgress,
+  SetupConfig,
+  WizardConfig,
+  WizardSession,
+  WizardStep,
+} from './types.js';
 
 const activeSessions = new Map<number, WizardSession>();
 const confirmedConfigs = new Map<number, SetupConfig>();
+const confirmProgress = new Map<number, ConfirmProgress>();
 const jungleSetupHosts = new Set<string>();
 
 export function getSession(userId: number): WizardSession | undefined {
@@ -38,6 +46,19 @@ export function saveConfirmedConfig(userId: number, config: SetupConfig): void {
 
 export function getConfirmedConfig(userId: number): SetupConfig | undefined {
   return confirmedConfigs.get(userId);
+}
+
+export function isPhaseComplete(userId: number, phase: ConfirmPhase): boolean {
+  return confirmProgress.get(userId)?.[phase] ?? false;
+}
+
+export function markPhaseComplete(userId: number, phase: ConfirmPhase): void {
+  const progress = confirmProgress.get(userId) ?? {};
+  confirmProgress.set(userId, { ...progress, [phase]: true });
+}
+
+export function clearConfirmProgress(userId: number): void {
+  confirmProgress.delete(userId);
 }
 
 export function hasJungleSetupRun(host: string): boolean {

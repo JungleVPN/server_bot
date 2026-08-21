@@ -20,10 +20,14 @@ vi.mock('../state.js', () => ({
   clearSession: vi.fn(),
   buildFinalConfig: vi.fn(),
   saveConfirmedConfig: vi.fn(),
+  getConfirmedConfig: vi.fn(),
   patchConfig: vi.fn(),
   advanceStep: vi.fn(),
   hasJungleSetupRun: vi.fn(),
   markJungleSetupRun: vi.fn(),
+  isPhaseComplete: vi.fn(),
+  markPhaseComplete: vi.fn(),
+  clearConfirmProgress: vi.fn(),
 }));
 
 vi.mock('../../bot-config/store.js', () => ({

@@ -19,14 +19,18 @@ import {
 import {
   advanceStep,
   buildFinalConfig,
+  clearConfirmProgress,
   clearSession,
+  getConfirmedConfig,
   getSession,
   hasJungleSetupRun,
+  isPhaseComplete,
   markJungleSetupRun,
+  markPhaseComplete,
   patchConfig,
   saveConfirmedConfig,
 } from './state.js';
-import type { HostConfig, WizardSession } from './types.js';
+import type { HostConfig, SetupConfig, WizardSession } from './types.js';
 
 const SELFSTEAL_PORT = 9443;
 
@@ -302,6 +306,12 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
   const userId = ctx.from?.id;
   if (!userId) return;
 
+  if (data === 'wz:retry') {
+    await ctx.answerCallbackQuery();
+    await handleRetry(userId, ctx);
+    return;
+  }
+
   const session = getSession(userId);
   if (!session) {
     await ctx.answerCallbackQuery('No active setup session.');
@@ -333,7 +343,15 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
   }
 
   if (data === 'wz:confirm') {
-    await handleConfirm(userId, session, ctx);
+    const config = buildFinalConfig(session);
+    if (!config) {
+      await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
+      clearSession(userId);
+      return;
+    }
+    saveConfirmedConfig(userId, config);
+    clearSession(userId);
+    await handleConfirm(userId, config, ctx);
     return;
   }
 
@@ -439,7 +457,7 @@ async function runPanelSetup(
   remnawave: ReturnType<typeof createRemnawaveClient>,
   config: ReturnType<typeof buildFinalConfig> & object,
   reply: Reply,
-): Promise<void> {
+): Promise<{ success: boolean }> {
   let profile: Awaited<ReturnType<typeof remnawave.configProfiles.createFromTemplate>>;
   try {
     profile = await remnawave.configProfiles.createFromTemplate({
@@ -449,7 +467,7 @@ async function runPanelSetup(
     });
   } catch (err) {
     await reply(`❌ <b>Create profile failed:</b> ${logApiError('createFromTemplate', err)}`);
-    return;
+    return { success: false };
   }
 
   let inboundUuids: string[];
@@ -457,7 +475,7 @@ async function runPanelSetup(
     inboundUuids = await remnawave.configProfiles.getInboundUuids(profile.uuid);
   } catch (err) {
     await reply(`❌ <b>Fetch inbounds failed:</b> ${logApiError('getInboundUuids', err)}`);
-    return;
+    return { success: false };
   }
 
   let node: Awaited<ReturnType<typeof remnawave.nodes.create>>;
@@ -475,7 +493,7 @@ async function runPanelSetup(
     });
   } catch (err) {
     await reply(`❌ <b>Create node failed:</b> ${logApiError('nodes.create', err)}`);
-    return;
+    return { success: false };
   }
 
   // try {
@@ -549,21 +567,18 @@ async function runPanelSetup(
     }
   }
 
-  return await reply(`✅ <b>Profile configured!</b>\n\n` + `Profile: <code>${profile.name}</code>`);
+  await reply(`✅ <b>Profile configured!</b>\n\n` + `Profile: <code>${profile.name}</code>`);
+  return { success: true };
 }
 
-async function handleConfirm(userId: number, session: WizardSession, ctx: Context): Promise<void> {
-  const config = buildFinalConfig(session);
-  if (!config) {
-    await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
-    clearSession(userId);
-    return;
-  }
-  saveConfirmedConfig(userId, config);
-  clearSession(userId);
-
+async function handleConfirm(userId: number, config: SetupConfig, ctx: Context): Promise<void> {
   const reply: Reply = async (msg) => {
     await ctx.reply(msg, { parse_mode: 'HTML' });
+  };
+
+  const retryKeyboard = new InlineKeyboard().text('🔁 Retry', 'wz:retry');
+  const replyWithRetry = async (msg: string) => {
+    await ctx.reply(msg, { parse_mode: 'HTML', reply_markup: retryKeyboard });
   };
 
   const remnawave = createRemnawaveClient({
@@ -573,7 +588,7 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
 
   // ── Phase 0: DNS (must land before any server installation begins) ────────
 
-  if (process.env.NODE_ENV !== 'development') {
+  if (process.env.NODE_ENV !== 'development' && !isPhaseComplete(userId, 'dns')) {
     const selfstealDomain = config.hosts[0]?.address;
     const { cloudflare } = getBotConfig();
     if (selfstealDomain && cloudflare.apiToken && cloudflare.zoneName) {
@@ -601,6 +616,7 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         'ℹ️ Cloudflare credentials not configured (CF_API_TOKEN / CF_ZONE_NAME) — skipping automatic DNS setup.',
       );
     }
+    markPhaseComplete(userId, 'dns');
   }
 
   if (process.env.NODE_ENV === 'development') {
@@ -616,12 +632,19 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
     secretKey = await remnawave.keygen.getPubKey();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await reply(`❌ <b>Failed to get node secret key:</b> ${message}`);
+    await replyWithRetry(`❌ <b>Failed to get node secret key:</b> ${message}`);
     return;
   }
 
-  await reply('⚙️ <b>Configuring Remnawave panel…</b>');
-  await runPanelSetup(remnawave, config, reply);
+  if (!isPhaseComplete(userId, 'panel')) {
+    await reply('⚙️ <b>Configuring Remnawave panel…</b>');
+    const panelResult = await runPanelSetup(remnawave, config, reply);
+    if (!panelResult.success) {
+      await replyWithRetry('❌ <b>Panel configuration failed.</b>');
+      return;
+    }
+    markPhaseComplete(userId, 'panel');
+  }
 
   // ── Phase 2: SSH work ─────────────────────────────────────────────────────
 
@@ -636,31 +659,37 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
       const { stdout } = await connection.exec('hostname');
       await reply(`✅ <b>SSH connected!</b> Server: <code>${stdout.trim()}</code>`);
 
-      const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
-      if (keyResult.success) {
-        await reply('🔑 Master SSH key installed on server.');
-      } else {
-        await reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`);
+      if (!isPhaseComplete(userId, 'sshKey')) {
+        const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
+        if (keyResult.success) {
+          await reply('🔑 Master SSH key installed on server.');
+          markPhaseComplete(userId, 'sshKey');
+        } else {
+          await reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`);
+        }
       }
 
-      await reply('📡 <b>Installing Remnawave Node…</b>');
-      const installResult = await installRemnawaveNode(
-        connection,
-        { nodePort: config.node.port, secretKey },
-        reply,
-      );
-
-      if (installResult.success) {
-        await reply('✅ <b>Remnawave Node installed and running!</b>\n\n');
-      } else {
-        await reply(
-          `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
+      if (!isPhaseComplete(userId, 'node')) {
+        await reply('📡 <b>Installing Remnawave Node…</b>');
+        const installResult = await installRemnawaveNode(
+          connection,
+          { nodePort: config.node.port, secretKey },
+          reply,
         );
-        return;
+
+        if (installResult.success) {
+          await reply('✅ <b>Remnawave Node installed and running!</b>\n\n');
+          markPhaseComplete(userId, 'node');
+        } else {
+          await replyWithRetry(
+            `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
+          );
+          return;
+        }
       }
 
       const selfstealDomain = config.hosts[0]?.address;
-      if (selfstealDomain) {
+      if (selfstealDomain && !isPhaseComplete(userId, 'selfsteal')) {
         await reply('🕵️ <b>Installing selfsteal (Reality masking)…</b>');
         const selfstealResult = await installSelfsteal(
           connection,
@@ -673,6 +702,7 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
             '✅ <b>Selfsteal installed!</b>\n\n' +
               `Caddy is masking as <code>${selfstealDomain}</code>.\n`,
           );
+          markPhaseComplete(userId, 'selfsteal');
         } else {
           await reply(
             `⚠️ <b>Selfsteal installation failed at step "${selfstealResult.step}":</b>\n${selfstealResult.error}`,
@@ -680,7 +710,7 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         }
       }
 
-      if (!hasJungleSetupRun(config.ssh.host)) {
+      if (hasJungleSetupRun(config.ssh.host)) {
         await reply('🌿 <b>Jungle server scripts already ran for this host — skipping.</b>');
       } else {
         await reply('🌿 <b>Running Jungle server scripts…</b>');
@@ -704,13 +734,24 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
           await reply(`❌ <b>Jungle setup error:</b> ${message}`);
         }
       }
+
+      clearConfirmProgress(userId);
     } finally {
       connection.disconnect();
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await reply(`❌ <b>SSH connection failed:</b> ${message}`);
+    await replyWithRetry(`❌ <b>SSH connection failed:</b> ${message}`);
   }
+}
+
+async function handleRetry(userId: number, ctx: Context): Promise<void> {
+  const config = getConfirmedConfig(userId);
+  if (!config) {
+    await ctx.reply('❌ No confirmed setup to retry. Use /setup to start again.');
+    return;
+  }
+  await handleConfirm(userId, config, ctx);
 }
 
 export async function enterWizard(ctx: Context): Promise<void> {

@@ -76,3 +76,7 @@ export type WizardSession = {
   step: WizardStep;
   config: WizardConfig;
 };
+
+export type ConfirmPhase = 'dns' | 'panel' | 'sshKey' | 'node' | 'selfsteal' | 'jungle';
+
+export type ConfirmProgress = Partial<Record<ConfirmPhase, boolean>>;

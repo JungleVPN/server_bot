@@ -20,10 +20,6 @@ const DOCKER_COMPOSE = `services:
     image: remnawave/node:latest
     network_mode: host
     restart: always
-    volumes:
-      - /var/lib/remnanode/xray:/usr/local/bin/xray
-      - /var/lib/remnanode/geoip.dat:/usr/local/share/xray/geoip.dat
-      - /var/lib/remnanode/geosite.dat:/usr/local/share/xray/geosite.dat
     cap_add:
       - NET_ADMIN
     ulimits:
@@ -108,9 +104,7 @@ export async function installRemnawaveNode(
   }
 
   await onProgress('🔍 Verifying the container is running…');
-  const verifyResult = await connection.exec(
-    "docker inspect -f '{{.State.Running}}' remnanode",
-  );
+  const verifyResult = await connection.exec("docker inspect -f '{{.State.Running}}' remnanode");
   if (verifyResult.exitCode !== 0) {
     return {
       success: false,
