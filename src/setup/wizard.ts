@@ -1,8 +1,9 @@
 import { type Context, InlineKeyboard } from 'grammy';
-import { config as botConfig } from '../config.js';
 import { getBotConfig, setPanelApiToken } from '../bot-config/store.js';
+import { config as botConfig } from '../config.js';
 import { installRemnawaveNode } from '../node-install/install.js';
 import { createRemnawaveClient } from '../remnawave/client.js';
+import { RemnawaveApiError } from '../remnawave/errors.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
 import {
@@ -13,17 +14,12 @@ import {
   patchConfig,
   saveConfirmedConfig,
 } from './state.js';
-import type { HostConfig, SecurityLayer, WizardSession } from './types.js';
+import type { HostConfig, WizardSession } from './types.js';
 
 // ---- Validation ----
 
 function isValidHost(value: string): boolean {
   return value.length > 0 && !/\s/.test(value);
-}
-
-function isValidPort(value: string): boolean {
-  const n = Number(value);
-  return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
 function isValidCountryCode(value: string): boolean {
@@ -102,47 +98,18 @@ async function sendConfigProfileNamePrompt(ctx: Context): Promise<void> {
   );
 }
 
-async function sendConfigProfileJsonPrompt(ctx: Context): Promise<void> {
-  await sendPrompt(
-    ctx,
-    '📋 <b>Config Profile [2/2]</b>\n\n' +
-      'Paste the Xray JSON configuration.\n\n' +
-      '<i>Must be a valid JSON object with at least one inbound defined.</i>',
-  );
-}
-
 async function sendHostRemarkPrompt(ctx: Context, index: number): Promise<void> {
   await sendPrompt(
     ctx,
-    `🌐 <b>Host ${index + 1} [1/3]</b>\n\nEnter the host display name (1–100 chars):`,
+    `🌐 <b>Host ${index + 1} [1/2]</b>\n\nEnter the host display name (1–100 chars):`,
   );
 }
 
 async function sendHostAddressPrompt(ctx: Context, index: number): Promise<void> {
   await sendPrompt(
     ctx,
-    `🌐 <b>Host ${index + 1} [2/3]</b>\n\nEnter the host address (IP or domain):`,
+    `🌐 <b>Host ${index + 1} [2/2]</b>\n\nEnter the host address (IP or domain):`,
   );
-}
-
-async function sendHostPortPrompt(ctx: Context, index: number): Promise<void> {
-  await sendPrompt(ctx, `🌐 <b>Host ${index + 1} [3/3]</b>\n\nEnter the host port (e.g. 443, 80):`);
-}
-
-async function sendHostSecurityPrompt(ctx: Context, index: number): Promise<void> {
-  const kb = new InlineKeyboard()
-    .text('None', 'wz:sec:DEFAULT')
-    .text('TLS', 'wz:sec:TLS')
-    .text('REALITY', 'wz:sec:REALITY');
-  await sendPrompt(
-    ctx,
-    `🌐 <b>Host ${index + 1}: Security Layer</b>\n\nSelect the security layer:`,
-    kb,
-  );
-}
-
-async function sendHostSniPrompt(ctx: Context): Promise<void> {
-  await sendPrompt(ctx, '🌐 <b>Host: SNI</b>\n\nEnter the SNI (Server Name Indication):');
 }
 
 async function sendHostMorePrompt(ctx: Context): Promise<void> {
@@ -187,12 +154,7 @@ function buildSummary(session: WizardSession): string {
   const hostsText =
     hosts.length === 0
       ? '  <i>None</i>'
-      : hosts
-          .map((h) => {
-            const sni = h.sni ? `, SNI: ${h.sni}` : '';
-            return `  • <b>${h.remark}</b>: <code>${h.address}:${h.port}</code> [${h.securityLayer}${sni}]`;
-          })
-          .join('\n');
+      : hosts.map((h) => `  • <b>${h.remark}</b>: <code>${h.address}</code>`).join('\n');
 
   const squadsText =
     squads.length === 0 ? '  <i>None</i>' : squads.map((s) => `  • ${s.name}`).join('\n');
@@ -213,8 +175,7 @@ function buildSummary(session: WizardSession): string {
     `  Port: <code>${node?.port ?? '—'}</code>\n` +
     `  Country: <code>${node?.countryCode ?? '—'}</code>\n\n` +
     '<b>📋 Config Profile</b>\n' +
-    `  Name: <code>${configProfile?.name ?? '—'}</code>\n` +
-    `  Config: ${configProfile?.xrayConfig ? '✓ provided' : '—'}\n\n` +
+    `  Name: <code>${configProfile?.name ?? '—'}</code>\n\n` +
     `<b>🌐 Hosts (${hosts.length})</b>\n${hostsText}\n\n` +
     `<b>👥 Squads (${squads.length})</b>\n${squadsText}\n\n` +
     '<b>👤 Service User</b>\n' +
@@ -236,19 +197,13 @@ async function finalizeCurrentHost(userId: number, ctx: Context): Promise<void> 
   if (!session) return;
 
   const current = session.config.currentHost;
-  if (!current?.remark || !current.address || current.port == null || !current.securityLayer) {
+  if (!current?.remark || !current.address) {
     await ctx.reply('❌ Host data is incomplete. Use /setup to restart.');
     clearSession(userId);
     return;
   }
 
-  const host: HostConfig = {
-    remark: current.remark,
-    address: current.address,
-    port: current.port,
-    securityLayer: current.securityLayer,
-    ...(current.sni ? { sni: current.sni } : {}),
-  };
+  const host: HostConfig = { remark: current.remark, address: current.address };
 
   const hosts = [...session.config.hosts, host];
   patchConfig(userId, { hosts, currentHost: undefined });
@@ -356,28 +311,7 @@ export async function handleWizardText(ctx: Context): Promise<void> {
         );
         return;
       }
-      patchConfig(userId, { configProfile: { name: text } });
-      advanceStep(userId, 'config_profile_json');
-      await sendConfigProfileJsonPrompt(ctx);
-      break;
-    }
-
-    case 'config_profile_json': {
-      let parsed: Record<string, unknown>;
-      try {
-        const raw = JSON.parse(text);
-        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-          throw new Error('not an object');
-        }
-        parsed = raw as Record<string, unknown>;
-      } catch {
-        await ctx.reply('❌ Invalid JSON. Paste a valid Xray JSON configuration object.');
-        return;
-      }
-      patchConfig(userId, {
-        configProfile: { ...session.config.configProfile, xrayConfig: parsed },
-        currentHost: {},
-      });
+      patchConfig(userId, { configProfile: { name: text }, currentHost: {} });
       advanceStep(userId, 'host_remark');
       await sendHostRemarkPrompt(ctx, 0);
       break;
@@ -400,38 +334,15 @@ export async function handleWizardText(ctx: Context): Promise<void> {
         return;
       }
       patchConfig(userId, { currentHost: { ...session.config.currentHost, address: text } });
-      advanceStep(userId, 'host_port');
-      await sendHostPortPrompt(ctx, session.config.hosts.length);
+      await finalizeCurrentHost(userId, ctx);
       break;
     }
 
-    case 'host_port': {
-      if (!isValidPort(text)) {
-        await ctx.reply('❌ Invalid port. Enter a number between 1 and 65535.');
-        return;
-      }
-      patchConfig(userId, { currentHost: { ...session.config.currentHost, port: Number(text) } });
-      advanceStep(userId, 'host_security');
-      await sendHostSecurityPrompt(ctx, session.config.hosts.length);
-      break;
-    }
-
-    case 'host_security':
     case 'host_more':
     case 'squad_prompt':
     case 'squad_more':
     case 'service_user_prompt': {
       await ctx.reply('👆 Please use the buttons to answer.');
-      break;
-    }
-
-    case 'host_sni': {
-      if (!isValidHost(text)) {
-        await ctx.reply('❌ Invalid SNI. Enter a valid domain name.');
-        return;
-      }
-      patchConfig(userId, { currentHost: { ...session.config.currentHost, sni: text } });
-      await finalizeCurrentHost(userId, ctx);
       break;
     }
 
@@ -493,12 +404,6 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
     return;
   }
 
-  if (data.startsWith('wz:sec:')) {
-    const layer = data.slice('wz:sec:'.length) as SecurityLayer;
-    await handleSecurityChoice(userId, session, layer, ctx);
-    return;
-  }
-
   if (data === 'wz:yes') {
     await handleYes(userId, session, ctx);
     return;
@@ -536,24 +441,6 @@ async function handleDefault(userId: number, session: WizardSession, ctx: Contex
     default: {
       await ctx.reply('❌ No default available for this step.');
     }
-  }
-}
-
-async function handleSecurityChoice(
-  userId: number,
-  session: WizardSession,
-  layer: SecurityLayer,
-  ctx: Context,
-): Promise<void> {
-  if (session.step !== 'host_security') return;
-
-  patchConfig(userId, { currentHost: { ...session.config.currentHost, securityLayer: layer } });
-
-  if (layer === 'TLS' || layer === 'REALITY') {
-    advanceStep(userId, 'host_sni');
-    await sendHostSniPrompt(ctx);
-  } else {
-    await finalizeCurrentHost(userId, ctx);
   }
 }
 
@@ -608,6 +495,76 @@ async function handleNo(userId: number, session: WizardSession, ctx: Context): P
   }
 }
 
+type Reply = (msg: string) => Promise<void>;
+
+function logApiError(label: string, err: unknown): string {
+  if (err instanceof RemnawaveApiError) {
+    console.error(err);
+    console.error(`[${label}] status=${err.status} body=`, JSON.stringify(err.body, null, 2));
+  } else {
+    console.error(`[${label}]`, err);
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+async function runPanelSetup(
+  remnawave: ReturnType<typeof createRemnawaveClient>,
+  config: ReturnType<typeof buildFinalConfig> & object,
+  reply: Reply,
+): Promise<void> {
+  let profile: Awaited<ReturnType<typeof remnawave.configProfiles.createFromTemplate>>;
+  try {
+    profile = await remnawave.configProfiles.createFromTemplate({
+      profileName: config.configProfile.name,
+      nodeAddress: config.node.address,
+      serverNames: config.hosts.map((h) => h.address),
+    });
+  } catch (err) {
+    await reply(`❌ <b>Create profile failed:</b> ${logApiError('createFromTemplate', err)}`);
+    return;
+  }
+
+  let inboundUuids: string[];
+  try {
+    inboundUuids = await remnawave.configProfiles.getInboundUuids(profile.uuid);
+  } catch (err) {
+    await reply(`❌ <b>Fetch inbounds failed:</b> ${logApiError('getInboundUuids', err)}`);
+    return;
+  }
+
+  let node: Awaited<ReturnType<typeof remnawave.nodes.create>>;
+  try {
+    node = await remnawave.nodes.create({
+      name: config.node.name,
+      address: config.node.address,
+      port: config.node.port,
+      countryCode: config.node.countryCode,
+      isTrafficTrackingActive: false,
+      configProfile: {
+        activeConfigProfileUuid: profile.uuid,
+        activeInbounds: inboundUuids,
+      },
+    });
+  } catch (err) {
+    await reply(`❌ <b>Create node failed:</b> ${logApiError('nodes.create', err)}`);
+    return;
+  }
+
+  // try {
+  //   await remnawave.nodes.restart(node.uuid);
+  // } catch (err) {
+  //   await reply(`❌ <b>Restart node failed:</b> ${logApiError('nodes.restart', err)}`);
+  //   return;
+  // }
+
+  await reply(
+    `✅ <b>Profile configured!</b>\n\n` +
+      `Profile: <code>${profile.name}</code>\n` +
+      `Start the node when ready:\n` +
+      `<code>cd /opt/remnanode && docker compose up -d</code>`,
+  );
+}
+
 async function handleConfirm(userId: number, session: WizardSession, ctx: Context): Promise<void> {
   const config = buildFinalConfig(session);
   if (!config) {
@@ -618,69 +575,74 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
   saveConfirmedConfig(userId, config);
   clearSession(userId);
 
-  await ctx.reply('🔌 Connecting to server…', { parse_mode: 'HTML' });
+  const reply: Reply = async (msg) => {
+    await ctx.reply(msg, { parse_mode: 'HTML' });
+  };
+
+  const remnawave = createRemnawaveClient({
+    baseUrl: config.panel.url,
+    apiToken: config.panel.apiToken,
+  });
+
+  if (process.env.NODE_ENV === 'development') {
+    await reply('🔧 <b>Dev mode — skipping SSH, key copy, and node installation.</b>');
+    await runPanelSetup(remnawave, config, reply);
+    return;
+  }
+
+  await reply('🔌 Connecting to server…');
 
   try {
     const connection = await connectSsh(config.ssh);
     try {
       const { stdout } = await connection.exec('hostname');
-      await ctx.reply(
-        `✅ <b>SSH connection established!</b>\n\nServer: <code>${stdout.trim()}</code>`,
-        { parse_mode: 'HTML' },
-      );
+      const hostname = stdout.trim();
+      await reply(`✅ <b>SSH connection established!</b>\n\nServer: <code>${hostname}</code>`);
 
       const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
       if (keyResult.success) {
-        await ctx.reply('🔑 Master SSH key installed on server.', { parse_mode: 'HTML' });
+        await reply('🔑 Master SSH key installed on server.');
       } else {
-        await ctx.reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`, { parse_mode: 'HTML' });
+        await reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`);
       }
 
-      await ctx.reply('📡 <b>Installing Remnawave Node…</b>', { parse_mode: 'HTML' });
+      await reply('📡 <b>Installing Remnawave Node…</b>');
 
       let secretKey: string;
       try {
-        const remnawave = createRemnawaveClient({
-          baseUrl: config.panel.url,
-          apiToken: config.panel.apiToken,
-        });
         secretKey = await remnawave.keygen.getPubKey();
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        await ctx.reply(`❌ <b>Failed to get node secret key:</b> ${message}`, {
-          parse_mode: 'HTML',
-        });
+        await reply(`❌ <b>Failed to get node secret key:</b> ${message}`);
         return;
       }
 
       const installResult = await installRemnawaveNode(
         connection,
         { nodePort: config.node.port, secretKey },
-        async (msg) => {
-          await ctx.reply(msg, { parse_mode: 'HTML' });
-        },
+        reply,
       );
 
       if (installResult.success) {
-        await ctx.reply(
+        await reply(
           '✅ <b>Remnawave Node installed successfully!</b>\n\n' +
-            'The docker-compose.yml has been written to <code>/opt/remnanode/docker-compose.yml</code>.\n' +
-            'Start the node manually when ready:\n' +
-            '<code>cd /opt/remnanode && docker compose up -d</code>',
-          { parse_mode: 'HTML' },
+            'The docker-compose.yml has been written to <code>/opt/remnanode/docker-compose.yml</code>.',
         );
       } else {
-        await ctx.reply(
+        await reply(
           `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
-          { parse_mode: 'HTML' },
         );
+        return;
       }
+
+      await reply('⚙️ <b>Configuring profile and node…</b>');
+      await runPanelSetup(remnawave, config, reply);
     } finally {
       connection.disconnect();
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await ctx.reply(`❌ <b>SSH connection failed:</b> ${message}`, { parse_mode: 'HTML' });
+    await reply(`❌ <b>SSH connection failed:</b> ${message}`);
   }
 }
 

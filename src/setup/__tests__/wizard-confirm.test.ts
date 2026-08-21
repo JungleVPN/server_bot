@@ -40,8 +40,14 @@ vi.mock('../../config.js', () => ({
 vi.mock('../../remnawave/client.js', () => ({
   createRemnawaveClient: vi.fn(() => ({
     keygen: { getPubKey: vi.fn().mockResolvedValue('test-pub-key') },
-    nodes: {},
-    configProfiles: {},
+    nodes: {
+      create: vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' }),
+      restart: vi.fn().mockResolvedValue({ eventSent: true }),
+    },
+    configProfiles: {
+      createFromTemplate: vi.fn().mockResolvedValue({ uuid: 'profile-uuid', name: 'my-profile' }),
+      getInboundUuids: vi.fn().mockResolvedValue(['inbound-uuid-1', 'inbound-uuid-2']),
+    },
   })),
 }));
 
@@ -52,11 +58,13 @@ vi.mock('../../node-install/install.js', () => ({
 import { connectSsh } from '../../ssh/client.js';
 import { copyMasterKey } from '../../ssh/copy-master-key.js';
 import { installRemnawaveNode } from '../../node-install/install.js';
+import { createRemnawaveClient } from '../../remnawave/client.js';
 import { buildFinalConfig, getSession, saveConfirmedConfig } from '../state.js';
 
 const mockConnectSsh = vi.mocked(connectSsh);
 const mockCopyMasterKey = vi.mocked(copyMasterKey);
 const mockInstallRemnawaveNode = vi.mocked(installRemnawaveNode);
+const mockCreateRemnawaveClient = vi.mocked(createRemnawaveClient);
 const mockGetSession = vi.mocked(getSession);
 const mockBuildFinalConfig = vi.mocked(buildFinalConfig);
 
@@ -67,7 +75,7 @@ function makeSetupConfig(): SetupConfig {
     ssh: { host: '1.2.3.4', port: 22, username: 'root', password: 's3cr3t' },
     panel: { url: 'http://panel.local', apiToken: 'tok' },
     node: { name: 'node-1', address: '1.2.3.4', port: 2222, countryCode: 'DE' },
-    configProfile: { name: 'default', xrayConfig: {} },
+    configProfile: { name: 'my-profile' },
     hosts: [],
     squads: [],
     serviceUser: { create: false },
@@ -241,5 +249,78 @@ describe('wz:confirm — Remnawave Node installation', () => {
 
     expect(replies.some((r) => r.includes('Unauthorized'))).toBe(true);
     expect(mockInstallRemnawaveNode).not.toHaveBeenCalled();
+  });
+
+  it('skips profile configuration when node installation fails', async () => {
+    mockInstallRemnawaveNode.mockResolvedValue({
+      success: false,
+      step: 'docker',
+      error: 'fail',
+    });
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    if (client) {
+      expect(client.configProfiles.createFromSnippet).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('wz:confirm — profile configuration', () => {
+  it('creates the profile from the configured snippet using the setup profile name', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.configProfiles.createFromTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileName: makeSetupConfig().configProfile.name }),
+    );
+  });
+
+  it('creates the node in the panel with the profile UUID and inbound UUIDs', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.nodes.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: makeSetupConfig().node.name,
+        address: makeSetupConfig().node.address,
+        port: makeSetupConfig().node.port,
+        countryCode: makeSetupConfig().node.countryCode,
+        configProfile: expect.objectContaining({ activeConfigProfileUuid: 'profile-uuid' }),
+      }),
+    );
+  });
+
+  it('restarts the node after creation', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.nodes.restart).toHaveBeenCalledWith('node-uuid');
+  });
+
+  it('replies with success message including the profile name', async () => {
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('my-profile'))).toBe(true);
+  });
+
+  it('replies with failure message when profile creation fails', async () => {
+    const client = mockCreateRemnawaveClient();
+    vi.mocked(client.configProfiles.createFromTemplate).mockRejectedValue(
+      new Error('Keygen unavailable'),
+    );
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('Keygen unavailable'))).toBe(true);
   });
 });

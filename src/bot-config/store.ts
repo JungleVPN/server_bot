@@ -1,9 +1,18 @@
+import * as process from 'node:process';
 import type { BotConfig } from './types.js';
 
 const botConfig: BotConfig = {
-  ssh: { port: 22, username: 'root' },
-  panel: { url: 'https://panel.thejungle.pro' },
-  node: { port: 2222 },
+  ssh: {
+    port: Number(process.env.SSH_PORT ?? 22),
+    username: process.env.SSH_USERNAME ?? 'root',
+  },
+  panel: {
+    url: process.env.PANEL_URL ?? '',
+    apiToken: process.env.API_TOKEN,
+  },
+  node: {
+    port: Number(process.env.NODE_PORT ?? 2222),
+  },
 };
 
 export function getBotConfig(): Readonly<BotConfig> {

@@ -1,6 +1,7 @@
 import {
   CreateNodeCommand,
   EnableNodeCommand,
+  RestartNodeCommand,
   UpdateNodeCommand,
 } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
@@ -178,6 +179,41 @@ describe('createNodesApi', () => {
       const api = createNodesApi(http);
 
       await expect(api.update({ uuid: 'bad-uuid' })).rejects.toThrow('Validation error');
+    });
+  });
+
+  describe('restart', () => {
+    const uuid = '550e8400-e29b-41d4-a716-446655440000';
+
+    it('sends POST to the restart action endpoint', async () => {
+      const http = makeHttpClient({
+        post: vi.fn().mockResolvedValue({ response: { eventSent: true } }),
+      });
+      const api = createNodesApi(http);
+
+      await api.restart(uuid);
+
+      expect(http.post).toHaveBeenCalledWith(RestartNodeCommand.url(uuid));
+    });
+
+    it('returns the parsed restart response', async () => {
+      const http = makeHttpClient({
+        post: vi.fn().mockResolvedValue({ response: { eventSent: true } }),
+      });
+      const api = createNodesApi(http);
+
+      const result = await api.restart(uuid);
+
+      expect(result.eventSent).toBe(true);
+    });
+
+    it('propagates http errors', async () => {
+      const http = makeHttpClient({
+        post: vi.fn().mockRejectedValue(new Error('Node not found')),
+      });
+      const api = createNodesApi(http);
+
+      await expect(api.restart(uuid)).rejects.toThrow('Node not found');
     });
   });
 });

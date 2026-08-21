@@ -55,7 +55,6 @@ export function buildFinalConfig(session: WizardSession): SetupConfig | null {
     node.port == null ||
     !node.countryCode ||
     !configProfile?.name ||
-    !configProfile.xrayConfig ||
     !serviceUser ||
     serviceUser.create == null
   ) {
@@ -71,7 +70,7 @@ export function buildFinalConfig(session: WizardSession): SetupConfig | null {
       port: node.port,
       countryCode: node.countryCode,
     },
-    configProfile: { name: configProfile.name, xrayConfig: configProfile.xrayConfig },
+    configProfile: { name: configProfile.name },
     hosts,
     squads,
     serviceUser: serviceUser.create

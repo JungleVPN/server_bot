@@ -1,6 +1,8 @@
 import {
   CreateConfigProfileCommand,
-  GetSnippetsCommand,
+  GenerateX25519Command,
+  GetConfigProfilesCommand,
+  GetInboundsByProfileUuidCommand,
 } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
 import type { HttpClient } from '../http.js';
@@ -30,10 +32,15 @@ function makeProfileRaw(): Record<string, unknown> {
   };
 }
 
-function makeSnippetsRaw(
-  snippets: Array<{ name: string; snippet: unknown }> = [],
-): GetSnippetsCommand.Response {
-  return { response: { total: snippets.length, snippets } };
+function makeKeypairsRaw(): GenerateX25519Command.Response {
+  return {
+    response: {
+      keypairs: [
+        { publicKey: 'pub-key-1', privateKey: 'priv-key-1' },
+        { publicKey: 'pub-key-2', privateKey: 'priv-key-2' },
+      ],
+    },
+  };
 }
 
 const xrayConfig = { log: { loglevel: 'warning' }, inbounds: [] };
@@ -76,83 +83,219 @@ describe('createConfigProfilesApi', () => {
     });
   });
 
-  describe('createFromSnippet', () => {
-    it('fetches snippets before creating the profile', async () => {
-      const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeSnippetsRaw([{ name: 'default', snippet: xrayConfig }])),
+  describe('createFromTemplate', () => {
+    const templateInput = {
+      profileName: 'my-profile',
+      nodeAddress: '1.2.3.4',
+      serverNames: ['example.com'],
+    };
+
+    function makeHttp() {
+      return makeHttpClient({
+        get: vi.fn().mockResolvedValue(makeKeypairsRaw()),
         post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
       });
+    }
+
+    it('fetches X25519 keypairs before creating the profile', async () => {
+      const http = makeHttp();
       const api = createConfigProfilesApi(http);
 
-      await api.createFromSnippet({ snippetName: 'default', profileName: 'my-profile' });
+      await api.createFromTemplate(templateInput);
 
-      expect(http.get).toHaveBeenCalledWith(GetSnippetsCommand.url);
+      expect(http.get).toHaveBeenCalledWith(GenerateX25519Command.url);
     });
 
-    it('creates the profile using the matching snippet config', async () => {
-      const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeSnippetsRaw([
-          { name: 'other', snippet: { unrelated: true } },
-          { name: 'default', snippet: xrayConfig },
-        ])),
-        post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
-      });
+    it('creates the profile with the generated private key', async () => {
+      const http = makeHttp();
       const api = createConfigProfilesApi(http);
 
-      await api.createFromSnippet({ snippetName: 'default', profileName: 'my-profile' });
+      await api.createFromTemplate(templateInput);
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const inbounds = config.inbounds as Array<Record<string, unknown>>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      expect(realitySettings.privateKey).toBe('priv-key-1');
+    });
+
+    it('creates the profile with 3 shortIds', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.createFromTemplate(templateInput);
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const inbounds = config.inbounds as Array<Record<string, unknown>>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      expect((realitySettings.shortIds as string[]).length).toBe(3);
+    });
+
+    it('uses the provided serverNames', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.createFromTemplate(templateInput);
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const inbounds = config.inbounds as Array<Record<string, unknown>>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      expect(realitySettings.serverNames).toEqual(['example.com']);
+    });
+
+    it('posts to the config profiles endpoint with the profile name', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.createFromTemplate(templateInput);
 
       expect(http.post).toHaveBeenCalledWith(
         CreateConfigProfileCommand.url,
-        { name: 'my-profile', config: xrayConfig },
+        expect.objectContaining({ name: 'my-profile' }),
       );
     });
 
     it('returns the created config profile', async () => {
-      const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeSnippetsRaw([{ name: 'default', snippet: xrayConfig }])),
-        post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
-      });
+      const http = makeHttp();
       const api = createConfigProfilesApi(http);
 
-      const result = await api.createFromSnippet({ snippetName: 'default', profileName: 'my-profile' });
+      const result = await api.createFromTemplate(templateInput);
 
       expect(result.uuid).toBe('550e8400-e29b-41d4-a716-446655440001');
     });
 
-    it('throws when the snippet name is not found', async () => {
+    it('propagates errors from X25519 fetch', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeSnippetsRaw([{ name: 'other', snippet: xrayConfig }])),
+        get: vi.fn().mockRejectedValue(new Error('Keygen unavailable')),
         post: vi.fn(),
       });
       const api = createConfigProfilesApi(http);
 
-      await expect(
-        api.createFromSnippet({ snippetName: 'missing', profileName: 'my-profile' }),
-      ).rejects.toThrow("Snippet 'missing' not found");
+      await expect(api.createFromTemplate(templateInput)).rejects.toThrow('Keygen unavailable');
     });
 
-    it('does not call POST when the snippet is not found', async () => {
+    it('propagates errors from profile creation', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeSnippetsRaw([])),
-        post: vi.fn(),
+        get: vi.fn().mockResolvedValue(makeKeypairsRaw()),
+        post: vi.fn().mockRejectedValue(new Error('Create failed')),
       });
       const api = createConfigProfilesApi(http);
 
-      await api.createFromSnippet({ snippetName: 'missing', profileName: 'x' }).catch(() => {});
+      await expect(api.createFromTemplate(templateInput)).rejects.toThrow('Create failed');
+    });
+  });
 
-      expect(http.post).not.toHaveBeenCalled();
+  describe('listAll', () => {
+    it('sends GET to the config profiles endpoint', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: { total: 0, configProfiles: [] } }),
+      });
+      const api = createConfigProfilesApi(http);
+
+      await api.listAll();
+
+      expect(http.get).toHaveBeenCalledWith(GetConfigProfilesCommand.url);
     });
 
-    it('propagates http errors from snippet fetch', async () => {
+    it('returns the array of config profiles', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockRejectedValue(new Error('Snippets unavailable')),
-        post: vi.fn(),
+        get: vi.fn().mockResolvedValue({
+          response: { total: 1, configProfiles: [makeProfileRaw()] },
+        }),
       });
       const api = createConfigProfilesApi(http);
 
-      await expect(
-        api.createFromSnippet({ snippetName: 'default', profileName: 'x' }),
-      ).rejects.toThrow('Snippets unavailable');
+      const result = await api.listAll();
+
+      expect(result).toHaveLength(1);
+      expect(result[0].uuid).toBe('550e8400-e29b-41d4-a716-446655440001');
+      expect(result[0].name).toBe('my-profile');
+    });
+
+    it('returns an empty array when there are no profiles', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: { total: 0, configProfiles: [] } }),
+      });
+      const api = createConfigProfilesApi(http);
+
+      expect(await api.listAll()).toEqual([]);
+    });
+
+    it('propagates http errors', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockRejectedValue(new Error('Unauthorized')),
+      });
+      const api = createConfigProfilesApi(http);
+
+      await expect(api.listAll()).rejects.toThrow('Unauthorized');
+    });
+  });
+
+  describe('getInboundUuids', () => {
+    const PROFILE_UUID = '550e8400-e29b-41d4-a716-446655440001';
+
+    function makeInboundsRaw(ids: string[]) {
+      return {
+        response: {
+          total: ids.length,
+          inbounds: ids.map((uuid) => ({
+            uuid,
+            profileUuid: PROFILE_UUID,
+            tag: 'tag',
+            type: 'vless',
+            network: 'tcp',
+            security: 'reality',
+            port: 443,
+            rawInbound: {},
+            activeSquads: [],
+          })),
+        },
+      };
+    }
+
+    it('sends GET to the inbounds endpoint for the given profile UUID', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue(makeInboundsRaw([])),
+      });
+      const api = createConfigProfilesApi(http);
+
+      await api.getInboundUuids(PROFILE_UUID);
+
+      expect(http.get).toHaveBeenCalledWith(
+        GetInboundsByProfileUuidCommand.url(PROFILE_UUID),
+      );
+    });
+
+    it('returns an array of inbound UUIDs', async () => {
+      const ids = ['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'];
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue(makeInboundsRaw(ids)),
+      });
+      const api = createConfigProfilesApi(http);
+
+      const result = await api.getInboundUuids(PROFILE_UUID);
+
+      expect(result).toEqual(ids);
+    });
+
+    it('returns an empty array when there are no inbounds', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue(makeInboundsRaw([])),
+      });
+      const api = createConfigProfilesApi(http);
+
+      expect(await api.getInboundUuids(PROFILE_UUID)).toEqual([]);
+    });
+
+    it('propagates http errors', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockRejectedValue(new Error('Not found')),
+      });
+      const api = createConfigProfilesApi(http);
+
+      await expect(api.getInboundUuids(PROFILE_UUID)).rejects.toThrow('Not found');
     });
   });
 });

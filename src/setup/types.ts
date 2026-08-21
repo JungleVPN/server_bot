@@ -1,6 +1,3 @@
-export const SECURITY_LAYERS = ['DEFAULT', 'TLS', 'REALITY'] as const;
-export type SecurityLayer = (typeof SECURITY_LAYERS)[number];
-
 export type SshConfig = {
   host: string;
   port: number;
@@ -22,15 +19,11 @@ export type NodeConfig = {
 
 export type ConfigProfileConfig = {
   name: string;
-  xrayConfig: Record<string, unknown>;
 };
 
 export type HostConfig = {
   remark: string;
   address: string;
-  port: number;
-  securityLayer: SecurityLayer;
-  sni?: string;
 };
 
 export type SquadConfig = {
@@ -64,12 +57,8 @@ export type WizardStep =
   | 'node_port'
   | 'node_country'
   | 'config_profile_name'
-  | 'config_profile_json'
   | 'host_remark'
   | 'host_address'
-  | 'host_port'
-  | 'host_security'
-  | 'host_sni'
   | 'host_more'
   | 'squad_prompt'
   | 'squad_name'
@@ -86,7 +75,7 @@ export type WizardConfig = {
   hosts: HostConfig[];
   squads: SquadConfig[];
   serviceUser?: Partial<ServiceUserConfig>;
-  currentHost?: Partial<HostConfig>;
+  currentHost?: { remark?: string; address?: string };
 };
 
 export type WizardSession = {

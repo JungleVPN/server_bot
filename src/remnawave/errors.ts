@@ -1,13 +1,10 @@
 function extractMessage(body: unknown): string {
-  if (
-    typeof body === 'object' &&
-    body !== null &&
-    'message' in body &&
-    typeof (body as Record<string, unknown>).message === 'string'
-  ) {
-    return (body as Record<string, unknown>).message as string;
-  }
-  return 'Unknown error';
+  if (typeof body !== 'object' || body === null) return 'Unknown error';
+  const b = body as Record<string, unknown>;
+  const msg = b.message;
+  if (Array.isArray(msg)) return msg.join('; ');
+  if (typeof msg === 'string') return msg;
+  return JSON.stringify(body);
 }
 
 export class RemnawaveApiError extends Error {
