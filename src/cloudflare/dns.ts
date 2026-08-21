@@ -1,7 +1,7 @@
 import Cloudflare, { APIError } from 'cloudflare';
 import type { CloudflareConfig, DnsRecordInput, EnsureDnsRecordResult } from './types.js';
 
-const DEFAULT_TTL = 300;
+const DEFAULT_TTL = 60;
 
 export async function ensureDnsRecord(
   config: CloudflareConfig,
