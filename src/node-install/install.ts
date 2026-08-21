@@ -5,7 +5,7 @@ export type NodeInstallConfig = {
   secretKey: string;
 };
 
-export type InstallStep = 'docker' | 'directory' | 'compose' | 'env';
+export type InstallStep = 'docker' | 'directory' | 'compose' | 'env' | 'start' | 'verify';
 
 export type InstallResult =
   | { success: true }
@@ -93,6 +93,47 @@ export async function installRemnawaveNode(
       step: 'env',
       error: envResult.stderr || 'Failed to write .env',
     };
+  }
+
+  await onProgress('🚀 Starting the container…');
+  const startResult = await connection.exec(
+    'docker compose -f /opt/remnanode/docker-compose.yml up -d',
+  );
+  if (startResult.exitCode !== 0) {
+    return {
+      success: false,
+      step: 'start',
+      error: startResult.stderr || 'Failed to start the container',
+    };
+  }
+
+  await onProgress('🔍 Verifying the container is running…');
+  const verifyResult = await connection.exec(
+    "docker inspect -f '{{.State.Running}}' remnanode",
+  );
+  if (verifyResult.exitCode !== 0) {
+    return {
+      success: false,
+      step: 'verify',
+      error: verifyResult.stderr || 'Failed to verify the container is running',
+    };
+  }
+  if (verifyResult.stdout.trim() !== 'true') {
+    return {
+      success: false,
+      step: 'verify',
+      error: 'Container is not running',
+    };
+  }
+
+  await onProgress('📥 Fetching remnanode.sh management script for manual use…');
+  const scriptResult = await connection.exec(
+    'curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnanode.sh -o /root/remnanode.sh && chmod +x /root/remnanode.sh',
+  );
+  if (scriptResult.exitCode !== 0) {
+    await onProgress(
+      `⚠️ Could not fetch remnanode.sh for manual use: ${scriptResult.stderr || 'unknown error'}`,
+    );
   }
 
   return { success: true };

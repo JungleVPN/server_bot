@@ -2,6 +2,7 @@ import type { SetupConfig, WizardConfig, WizardSession, WizardStep } from './typ
 
 const activeSessions = new Map<number, WizardSession>();
 const confirmedConfigs = new Map<number, SetupConfig>();
+const jungleSetupHosts = new Set<string>();
 
 export function getSession(userId: number): WizardSession | undefined {
   return activeSessions.get(userId);
@@ -37,6 +38,14 @@ export function saveConfirmedConfig(userId: number, config: SetupConfig): void {
 
 export function getConfirmedConfig(userId: number): SetupConfig | undefined {
   return confirmedConfigs.get(userId);
+}
+
+export function hasJungleSetupRun(host: string): boolean {
+  return jungleSetupHosts.has(host);
+}
+
+export function markJungleSetupRun(host: string): void {
+  jungleSetupHosts.add(host);
 }
 
 export function buildFinalConfig(session: WizardSession): SetupConfig | null {

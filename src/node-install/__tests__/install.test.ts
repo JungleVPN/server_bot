@@ -19,23 +19,29 @@ function noopProgress() {
   return vi.fn(async (_msg: string) => {});
 }
 
-// When docker is installed: which docker ✓, mkdir ✓, compose ✓, .env ✓ = 4 calls
+// When docker is installed: which docker ✓, mkdir ✓, compose ✓, .env ✓, up -d ✓, verify running ✓, fetch script ✓ = 7 calls
 function dockerInstalledExec() {
   return makeExec([
     { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: 'true', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
   ]);
 }
 
-// When docker is missing: which docker ✗, install ✓, mkdir ✓, compose ✓, .env ✓ = 5 calls
+// When docker is missing: which docker ✗, install ✓, mkdir ✓, compose ✓, .env ✓, up -d ✓, verify running ✓, fetch script ✓ = 8 calls
 function dockerNotInstalledExec() {
   return makeExec([
     { stdout: '', stderr: '', exitCode: 1 },
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: '', stderr: '', exitCode: 0 },
+    { stdout: 'true', stderr: '', exitCode: 0 },
     { stdout: '', stderr: '', exitCode: 0 },
   ]);
 }
@@ -53,16 +59,16 @@ describe('installRemnawaveNode — Docker already installed', () => {
     expect(commands.every((cmd) => !cmd.includes('get.docker.com'))).toBe(true);
   });
 
-  it('makes exactly 4 exec calls', async () => {
+  it('makes exactly 7 exec calls', async () => {
     const exec = dockerInstalledExec();
     await installRemnawaveNode(makeConnection(exec), config, noopProgress());
-    expect(exec).toHaveBeenCalledTimes(4);
+    expect(exec).toHaveBeenCalledTimes(7);
   });
 
-  it('reports progress 4 times', async () => {
+  it('reports progress 7 times', async () => {
     const onProgress = noopProgress();
     await installRemnawaveNode(makeConnection(dockerInstalledExec()), config, onProgress);
-    expect(onProgress).toHaveBeenCalledTimes(4);
+    expect(onProgress).toHaveBeenCalledTimes(7);
   });
 });
 
@@ -79,16 +85,16 @@ describe('installRemnawaveNode — Docker not installed', () => {
     expect(commands.some((cmd) => cmd.includes('get.docker.com'))).toBe(true);
   });
 
-  it('makes exactly 5 exec calls', async () => {
+  it('makes exactly 8 exec calls', async () => {
     const exec = dockerNotInstalledExec();
     await installRemnawaveNode(makeConnection(exec), config, noopProgress());
-    expect(exec).toHaveBeenCalledTimes(5);
+    expect(exec).toHaveBeenCalledTimes(8);
   });
 
-  it('reports progress 5 times', async () => {
+  it('reports progress 8 times', async () => {
     const onProgress = noopProgress();
     await installRemnawaveNode(makeConnection(dockerNotInstalledExec()), config, onProgress);
-    expect(onProgress).toHaveBeenCalledTimes(5);
+    expect(onProgress).toHaveBeenCalledTimes(8);
   });
 });
 
@@ -180,6 +186,95 @@ describe('installRemnawaveNode — .env file content', () => {
   });
 });
 
+describe('installRemnawaveNode — starting the container', () => {
+  it('runs docker compose up -d in /opt/remnanode', async () => {
+    const exec = dockerInstalledExec();
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
+    expect(
+      commands.some(
+        (cmd) => cmd.includes('docker compose') && cmd.includes('up -d') && cmd.includes('/opt/remnanode'),
+      ),
+    ).toBe(true);
+  });
+
+  it('verifies the container is running after starting it', async () => {
+    const exec = dockerInstalledExec();
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
+    expect(commands.some((cmd) => cmd.includes('remnanode') && cmd.includes('State.Running'))).toBe(true);
+  });
+});
+
+describe('installRemnawaveNode — fetching the management script for manual use', () => {
+  it('downloads the remnanode.sh script without executing it', async () => {
+    const exec = dockerInstalledExec();
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
+    const fetchCommand = commands.find((cmd) =>
+      cmd.includes('DigneZzZ/remnawave-scripts/raw/main/remnanode.sh'),
+    );
+    expect(fetchCommand).toBeDefined();
+    expect(fetchCommand).not.toContain('@ install');
+    expect(fetchCommand).not.toMatch(/bash\s*<\(/);
+  });
+
+  it('makes the downloaded script executable', async () => {
+    const exec = dockerInstalledExec();
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
+    expect(commands.some((cmd) => cmd.includes('chmod +x') && cmd.includes('remnanode.sh'))).toBe(
+      true,
+    );
+  });
+
+  it('does not fail the overall install when the script download fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'true', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Network unreachable', exitCode: 1 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({ success: true });
+  });
+
+  it('reports a default warning when the script download fails with no stderr', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'true', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 1 },
+    ]);
+    const onProgress = noopProgress();
+    await installRemnawaveNode(makeConnection(exec), config, onProgress);
+    const messages = vi.mocked(onProgress).mock.calls.map(([msg]) => msg);
+    expect(messages.some((msg) => msg.includes('unknown error'))).toBe(true);
+  });
+
+  it('reports a warning when the script download fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'true', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Network unreachable', exitCode: 1 },
+    ]);
+    const onProgress = noopProgress();
+    await installRemnawaveNode(makeConnection(exec), config, onProgress);
+    const messages = vi.mocked(onProgress).mock.calls.map(([msg]) => msg);
+    expect(messages.some((msg) => msg.toLowerCase().includes('remnanode.sh'))).toBe(true);
+  });
+});
+
 describe('installRemnawaveNode — failures', () => {
   it('returns docker failure when docker install fails', async () => {
     const exec = makeExec([
@@ -261,6 +356,101 @@ describe('installRemnawaveNode — failures', () => {
       success: false,
       step: 'env',
       error: expect.stringContaining('Disk full'),
+    });
+  });
+
+  it('returns start failure when docker compose up fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'Port already in use', exitCode: 1 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({
+      success: false,
+      step: 'start',
+      error: expect.stringContaining('Port already in use'),
+    });
+  });
+
+  it('stops after start failure', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'fail', exitCode: 1 },
+    ]);
+    await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(exec).toHaveBeenCalledTimes(5);
+  });
+
+  it('returns verify failure when the container is not running', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: 'false', stderr: '', exitCode: 0 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({
+      success: false,
+      step: 'verify',
+      error: expect.stringContaining('not running'),
+    });
+  });
+
+  it('uses a default message when docker compose up fails with no stderr', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 1 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({
+      success: false,
+      step: 'start',
+      error: expect.stringContaining('Failed to start the container'),
+    });
+  });
+
+  it('uses a default message when the inspect command fails with no stderr', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 1 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({
+      success: false,
+      step: 'verify',
+      error: expect.stringContaining('Failed to verify the container is running'),
+    });
+  });
+
+  it('returns verify failure when the inspect command itself fails', async () => {
+    const exec = makeExec([
+      { stdout: '/usr/bin/docker', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: '', exitCode: 0 },
+      { stdout: '', stderr: 'No such container', exitCode: 1 },
+    ]);
+    const result = await installRemnawaveNode(makeConnection(exec), config, noopProgress());
+    expect(result).toEqual({
+      success: false,
+      step: 'verify',
+      error: expect.stringContaining('No such container'),
     });
   });
 });

@@ -14,6 +14,8 @@ import {
   buildFinalConfig,
   clearSession,
   getSession,
+  hasJungleSetupRun,
+  markJungleSetupRun,
   patchConfig,
   saveConfirmedConfig,
 } from './state.js';
@@ -553,10 +555,7 @@ async function runPanelSetup(
   }
 
   return await reply(
-    `✅ <b>Profile configured!</b>\n\n` +
-      `Profile: <code>${profile.name}</code>\n` +
-      `Start the node when ready:\n` +
-      `<code>cd /opt/remnanode && docker compose up -d</code>`,
+    `✅ <b>Profile configured!</b>\n\n` + `Profile: <code>${profile.name}</code>`,
   );
 }
 
@@ -625,8 +624,9 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
 
       if (installResult.success) {
         await reply(
-          '✅ <b>Remnawave Node installed successfully!</b>\n\n' +
-            'docker-compose.yml written to <code>/opt/remnanode/</code>.',
+          '✅ <b>Remnawave Node installed and running!</b>\n\n' +
+            'Container <code>remnanode</code> is up in <code>/opt/remnanode/</code>.\n' +
+            'Management script saved to <code>/root/remnanode.sh</code> — SSH in manually to run it.',
         );
       } else {
         await reply(
@@ -635,24 +635,29 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         return;
       }
 
-      await reply('🌿 <b>Running Jungle server scripts…</b>');
-      const bc = getBotConfig();
-      try {
-        const jungleResult = await runJungleSetup(connection, config.ssh, bc.ssh.newPort, reply);
-        if (jungleResult.success) {
-          await reply(
-            `✅ <b>All done!</b>\n\nServer scripts complete.\n` +
-              `SSH port is now <code>${jungleResult.newSshPort}</code>.`,
-          );
-        } else {
-          await reply(
-            `❌ <b>Jungle setup failed at step "${jungleResult.step}":</b>\n${jungleResult.error}`,
-          );
+      if (hasJungleSetupRun(config.ssh.host)) {
+        await reply('🌿 <b>Jungle server scripts already ran for this host — skipping.</b>');
+      } else {
+        await reply('🌿 <b>Running Jungle server scripts…</b>');
+        const bc = getBotConfig();
+        try {
+          const jungleResult = await runJungleSetup(connection, config.ssh, bc.ssh.newPort, reply);
+          if (jungleResult.success) {
+            markJungleSetupRun(config.ssh.host);
+            await reply(
+              `✅ <b>All done!</b>\n\nServer scripts complete.\n` +
+                `SSH port is now <code>${jungleResult.newSshPort}</code>.`,
+            );
+          } else {
+            await reply(
+              `❌ <b>Jungle setup failed at step "${jungleResult.step}":</b>\n${jungleResult.error}`,
+            );
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error('[jungle-setup] unexpected throw:', err);
+          await reply(`❌ <b>Jungle setup error:</b> ${message}`);
         }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error('[jungle-setup] unexpected throw:', err);
-        await reply(`❌ <b>Jungle setup error:</b> ${message}`);
       }
     } finally {
       connection.disconnect();

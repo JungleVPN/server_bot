@@ -22,6 +22,8 @@ vi.mock('../state.js', () => ({
   saveConfirmedConfig: vi.fn(),
   patchConfig: vi.fn(),
   advanceStep: vi.fn(),
+  hasJungleSetupRun: vi.fn(),
+  markJungleSetupRun: vi.fn(),
 }));
 
 vi.mock('../../bot-config/store.js', () => ({
@@ -80,7 +82,14 @@ import { installRemnawaveNode } from '../../node-install/install.js';
 import { createRemnawaveClient } from '../../remnawave/client.js';
 import { connectSsh } from '../../ssh/client.js';
 import { copyMasterKey } from '../../ssh/copy-master-key.js';
-import { buildFinalConfig, getSession, saveConfirmedConfig } from '../state.js';
+import { runJungleSetup } from '../../server-scripts/jungle-setup.js';
+import {
+  buildFinalConfig,
+  getSession,
+  hasJungleSetupRun,
+  markJungleSetupRun,
+  saveConfirmedConfig,
+} from '../state.js';
 
 const mockConnectSsh = vi.mocked(connectSsh);
 const mockCopyMasterKey = vi.mocked(copyMasterKey);
@@ -88,6 +97,9 @@ const mockInstallRemnawaveNode = vi.mocked(installRemnawaveNode);
 const mockCreateRemnawaveClient = vi.mocked(createRemnawaveClient);
 const mockGetSession = vi.mocked(getSession);
 const mockBuildFinalConfig = vi.mocked(buildFinalConfig);
+const mockRunJungleSetup = vi.mocked(runJungleSetup);
+const mockHasJungleSetupRun = vi.mocked(hasJungleSetupRun);
+const mockMarkJungleSetupRun = vi.mocked(markJungleSetupRun);
 
 const USER_ID = 42;
 
@@ -121,6 +133,7 @@ beforeEach(() => {
   mockConnection.exec.mockResolvedValue({ stdout: '1.2.3.4\n', stderr: '', exitCode: 0 });
   mockCopyMasterKey.mockResolvedValue({ success: true });
   mockInstallRemnawaveNode.mockResolvedValue({ success: true });
+  mockHasJungleSetupRun.mockReturnValue(false);
 });
 
 describe('wz:confirm — SSH connection', () => {
@@ -239,7 +252,7 @@ describe('wz:confirm — Remnawave Node installation', () => {
 
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
-    expect(replies.some((r) => r.toLowerCase().includes('installed successfully'))).toBe(true);
+    expect(replies.some((r) => r.toLowerCase().includes('installed and running'))).toBe(true);
   });
 
   it('replies with failure message including step name when installation fails', async () => {
@@ -655,5 +668,41 @@ describe('wz:confirm — admin squad update', () => {
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
     expect(replies.some((r) => r.includes('⚠️') && r.toLowerCase().includes('squad'))).toBe(true);
+  });
+});
+
+describe('wz:confirm — jungle setup memory', () => {
+  it('runs jungle setup when it has not run for this host before', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockHasJungleSetupRun).toHaveBeenCalledWith(makeSetupConfig().ssh.host);
+    expect(mockRunJungleSetup).toHaveBeenCalled();
+  });
+
+  it('marks jungle setup as run for the host after it succeeds', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockMarkJungleSetupRun).toHaveBeenCalledWith(makeSetupConfig().ssh.host);
+  });
+
+  it('does not mark jungle setup as run when it fails', async () => {
+    mockRunJungleSetup.mockResolvedValueOnce({ success: false, step: 'node_setup', error: 'boom' });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockMarkJungleSetupRun).not.toHaveBeenCalled();
+  });
+
+  it('skips jungle setup and replies when it has already run for this host', async () => {
+    mockHasJungleSetupRun.mockReturnValueOnce(true);
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockRunJungleSetup).not.toHaveBeenCalled();
+    expect(replies.some((r) => r.toLowerCase().includes('jungle'))).toBe(true);
   });
 });
