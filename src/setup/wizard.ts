@@ -628,7 +628,10 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
   await reply('🔌 <b>Connecting to server…</b>');
 
   try {
-    const connection = await connectSsh(config.ssh);
+    const connection = await connectSsh(config.ssh, {
+      privateKeyPath: botConfig.masterSshKeyPath,
+      fallbackPort: getBotConfig().ssh.newPort,
+    });
     try {
       const { stdout } = await connection.exec('hostname');
       await reply(`✅ <b>SSH connected!</b> Server: <code>${stdout.trim()}</code>`);

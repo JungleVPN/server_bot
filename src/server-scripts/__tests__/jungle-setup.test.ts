@@ -8,6 +8,15 @@ vi.mock('../../ssh/client.js', () => ({
   connectSsh: vi.fn(),
 }));
 
+vi.mock('../../config.js', () => ({
+  config: {
+    botToken: 'test',
+    adminIds: [],
+    masterSshKeyPath: '/home/test/.ssh/master',
+    adminSquadUuid: null,
+  },
+}));
+
 function makeSshConfig(): SshConfig {
   return { host: '1.2.3.4', port: 22, username: 'root', password: 'pass' };
 }
@@ -44,11 +53,11 @@ function makeReconnectConnection(): SshConnection {
 // Node setup has 7 steps (indices 0–20); kernel tuning has 6 steps (indices 21–38).
 // "run" is the 2nd call of each triplet, so run index = step * 3 + 1.
 const NODE_SETUP_STEPS = 7;
-const SAVE_ENV_RUN = 1;       // first  node step run
-const UFW_RUN = 19;           // last   node step run (step 6: 6*3+1)
+const SAVE_ENV_RUN = 1; // first  node step run
+const UFW_RUN = 19; // last   node step run (step 6: 6*3+1)
 const NODE_SETUP_CALLS = NODE_SETUP_STEPS * 3; // 21
-const XANMOD_RUN = NODE_SETUP_CALLS + 1;       // 22 — first kernel step run
-const SYSCTL_RUN = NODE_SETUP_CALLS + 4;       // 25 — second kernel step run
+const XANMOD_RUN = NODE_SETUP_CALLS + 1; // 22 — first kernel step run
+const SYSCTL_RUN = NODE_SETUP_CALLS + 4; // 25 — second kernel step run
 
 describe('runJungleSetup', () => {
   beforeEach(() => {

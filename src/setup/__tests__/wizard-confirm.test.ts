@@ -28,7 +28,7 @@ vi.mock('../state.js', () => ({
 
 vi.mock('../../bot-config/store.js', () => ({
   getBotConfig: vi.fn(() => ({
-    ssh: { port: 22, username: 'root' },
+    ssh: { port: 22, username: 'root', newPort: 1702 },
     panel: { url: 'http://panel.local', apiToken: '' },
     node: { port: 2222 },
     cloudflare: {},
@@ -142,7 +142,10 @@ describe('wz:confirm — SSH connection', () => {
     const ctx = makeCtx();
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
-    expect(mockConnectSsh).toHaveBeenCalledWith(makeSetupConfig().ssh);
+    expect(mockConnectSsh).toHaveBeenCalledWith(makeSetupConfig().ssh, {
+      privateKeyPath: '/home/test/.ssh/master',
+      fallbackPort: 1702,
+    });
   });
 
   it('runs hostname as a smoke-test command', async () => {

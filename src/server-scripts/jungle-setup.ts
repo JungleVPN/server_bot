@@ -1,3 +1,4 @@
+import { config as botConfig } from '../config.js';
 import type { SshConfig } from '../setup/types.js';
 import type { SshConnection } from '../ssh/client.js';
 import { connectSsh } from '../ssh/client.js';
@@ -202,7 +203,7 @@ async function waitForReconnect(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const conn = await connectSsh(config);
+      const conn = await connectSsh(config, { privateKeyPath: botConfig.masterSshKeyPath });
       const { stdout } = await conn.exec('hostname');
       conn.disconnect();
       return stdout.trim();
