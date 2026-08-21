@@ -4,6 +4,7 @@ import { config as botConfig } from '../config.js';
 import { installRemnawaveNode } from '../node-install/install.js';
 import { createRemnawaveClient } from '../remnawave/client.js';
 import { RemnawaveApiError } from '../remnawave/errors.js';
+import { installSelfsteal } from '../selfsteal-install/install.js';
 import { runJungleSetup } from '../server-scripts/jungle-setup.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
@@ -20,6 +21,8 @@ import {
   saveConfirmedConfig,
 } from './state.js';
 import type { HostConfig, WizardSession } from './types.js';
+
+const SELFSTEAL_PORT = 9443;
 
 // ---- Validation ----
 
@@ -554,9 +557,7 @@ async function runPanelSetup(
     }
   }
 
-  return await reply(
-    `✅ <b>Profile configured!</b>\n\n` + `Profile: <code>${profile.name}</code>`,
-  );
+  return await reply(`✅ <b>Profile configured!</b>\n\n` + `Profile: <code>${profile.name}</code>`);
 }
 
 async function handleConfirm(userId: number, session: WizardSession, ctx: Context): Promise<void> {
@@ -623,16 +624,33 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
       );
 
       if (installResult.success) {
-        await reply(
-          '✅ <b>Remnawave Node installed and running!</b>\n\n' +
-            'Container <code>remnanode</code> is up in <code>/opt/remnanode/</code>.\n' +
-            'Management script saved to <code>/root/remnanode.sh</code> — SSH in manually to run it.',
-        );
+        await reply('✅ <b>Remnawave Node installed and running!</b>\n\n');
       } else {
         await reply(
           `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
         );
         return;
+      }
+
+      const selfstealDomain = config.hosts[0]?.address;
+      if (selfstealDomain) {
+        await reply('🕵️ <b>Installing selfsteal (Reality masking)…</b>');
+        const selfstealResult = await installSelfsteal(
+          connection,
+          { domain: selfstealDomain, port: SELFSTEAL_PORT },
+          reply,
+        );
+
+        if (selfstealResult.success) {
+          await reply(
+            '✅ <b>Selfsteal installed!</b>\n\n' +
+              `Caddy is masking as <code>${selfstealDomain}</code>.\n`,
+          );
+        } else {
+          await reply(
+            `⚠️ <b>Selfsteal installation failed at step "${selfstealResult.step}":</b>\n${selfstealResult.error}`,
+          );
+        }
       }
 
       if (hasJungleSetupRun(config.ssh.host)) {
