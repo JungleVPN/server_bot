@@ -8,7 +8,7 @@ export type NodeInstallConfig = {
 export type InstallStep = 'docker' | 'directory' | 'compose' | 'env' | 'start' | 'verify';
 
 export type InstallResult =
-  | { success: true }
+  | { success: true; skipped?: boolean }
   | { success: false; step: InstallStep; error: string };
 
 export type ProgressReporter = (message: string) => Promise<void>;
@@ -42,6 +42,13 @@ export async function installRemnawaveNode(
   config: NodeInstallConfig,
   onProgress: ProgressReporter,
 ): Promise<InstallResult> {
+  await onProgress('🔍 Checking for an existing Remnawave Node installation…');
+  const existingCheck = await connection.exec("docker inspect -f '{{.State.Running}}' remnanode");
+  if (existingCheck.exitCode === 0) {
+    await onProgress('✅ Remnawave Node is already installed — skipping installation.');
+    return { success: true, skipped: true };
+  }
+
   await onProgress('🐳 Checking Docker installation…');
   const dockerCheck = await connection.exec('which docker');
 
@@ -120,15 +127,25 @@ export async function installRemnawaveNode(
     };
   }
 
-  await onProgress('📥 Fetching remnanode.sh management script for manual use…');
-  const scriptResult = await connection.exec(
-    'curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnanode.sh -o /root/remnanode.sh && chmod +x /root/remnanode.sh',
-  );
-  if (scriptResult.exitCode !== 0) {
-    await onProgress(
-      `⚠️ Could not fetch remnanode.sh for manual use: ${scriptResult.stderr || 'unknown error'}`,
-    );
+  const scriptCheck = await connection.exec('test -f /root/remnanode.sh');
+  let scriptFetched = scriptCheck.exitCode === 0;
+  if (scriptFetched) {
+    await onProgress('✅ remnanode.sh already present — skipping download.');
   } else {
+    await onProgress('📥 Fetching remnanode.sh management script for manual use…');
+    const scriptResult = await connection.exec(
+      'curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnanode.sh -o /root/remnanode.sh && chmod +x /root/remnanode.sh',
+    );
+    if (scriptResult.exitCode !== 0) {
+      await onProgress(
+        `⚠️ Could not fetch remnanode.sh for manual use: ${scriptResult.stderr || 'unknown error'}`,
+      );
+    } else {
+      scriptFetched = true;
+    }
+  }
+
+  if (scriptFetched) {
     await onProgress('🔗 Linking remnanode command…');
     const symlinkResult = await connection.exec('ln -sf /root/remnanode.sh /usr/local/bin/remnanode');
     if (symlinkResult.exitCode !== 0) {
