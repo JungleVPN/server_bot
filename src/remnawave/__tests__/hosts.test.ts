@@ -1,7 +1,7 @@
-import { CreateHostCommand } from '@remnawave/backend-contract';
+import { CreateHostCommand, GetAllHostsCommand } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
-import type { HttpClient } from '../http.js';
 import { createHostsApi } from '../hosts.js';
+import type { HttpClient } from '../http.js';
 
 function makeHttpClient(overrides: Partial<HttpClient> = {}): HttpClient {
   return {
@@ -32,7 +32,10 @@ function makeHostRaw(): Record<string, unknown> {
     muxParams: null,
     sockoptParams: null,
     finalMask: null,
-    inbound: { configProfileUuid: '550e8400-e29b-41d4-a716-446655440001', configProfileInboundUuid: '550e8400-e29b-41d4-a716-446655440002' },
+    inbound: {
+      configProfileUuid: '550e8400-e29b-41d4-a716-446655440001',
+      configProfileInboundUuid: '550e8400-e29b-41d4-a716-446655440002',
+    },
     serverDescription: null,
     tags: ['NL_PRIMARY'],
     isHidden: true,
@@ -103,6 +106,40 @@ describe('createHostsApi', () => {
       const api = createHostsApi(http);
 
       await expect(api.create(makeCreateRequest())).rejects.toThrow('API error');
+    });
+  });
+
+  describe('list', () => {
+    it('sends GET to the hosts endpoint', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [makeHostRaw()] }),
+      });
+      const api = createHostsApi(http);
+
+      await api.list();
+
+      expect(http.get).toHaveBeenCalledWith(GetAllHostsCommand.url);
+    });
+
+    it('returns the parsed list of hosts', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [makeHostRaw()] }),
+      });
+      const api = createHostsApi(http);
+
+      const result = await api.list();
+
+      expect(result).toHaveLength(1);
+      expect(result[0]?.remark).toBe('NL Host');
+    });
+
+    it('propagates http errors', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockRejectedValue(new Error('API error')),
+      });
+      const api = createHostsApi(http);
+
+      await expect(api.list()).rejects.toThrow('API error');
     });
   });
 });

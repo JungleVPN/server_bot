@@ -37,10 +37,12 @@ vi.mock('../../config.js', () => ({
 }));
 
 const mockNodesList = vi.fn();
+const mockConfigProfilesListAll = vi.fn();
 
 vi.mock('../../remnawave/client.js', () => ({
   createRemnawaveClient: vi.fn(() => ({
     nodes: { list: mockNodesList },
+    configProfiles: { listAll: mockConfigProfilesListAll },
   })),
 }));
 
@@ -79,6 +81,7 @@ function makeCtx() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockNodesList.mockResolvedValue([]);
+  mockConfigProfilesListAll.mockResolvedValue([]);
 });
 
 describe('node_country step', () => {
@@ -146,9 +149,11 @@ describe('node_type step', () => {
       USER_ID,
       expect.objectContaining({
         node: expect.objectContaining({ name: 'DE_PRIMARY', type: 'PRIMARY' }),
+        configProfile: { name: 'DE_PRIMARY' },
+        currentHost: { remark: 'DE_PRIMARY' },
       }),
     );
-    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'config_profile_name');
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_address');
   });
 
   it('wz:fallback and wz:bridge use the matching role suffix and store the role', async () => {
@@ -176,7 +181,7 @@ describe('node_type step', () => {
     );
   });
 
-  it('appends an incrementing count when the base name already exists on the panel', async () => {
+  it('appends an incrementing count when the base name already exists among nodes', async () => {
     mockGetSession.mockReturnValue(makeTypeSession());
     mockNodesList.mockResolvedValue([{ name: 'DE_PRIMARY' }, { name: 'DE_PRIMARY_2' }]);
     const ctx = makeCtx();
@@ -185,7 +190,44 @@ describe('node_type step', () => {
 
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
-      expect.objectContaining({ node: expect.objectContaining({ name: 'DE_PRIMARY_3' }) }),
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_PRIMARY_3' }),
+        configProfile: { name: 'DE_PRIMARY_3' },
+      }),
+    );
+  });
+
+  it('appends an incrementing count when the base name already exists among config profiles', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockResolvedValue([]);
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:primary');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_PRIMARY_2' }),
+        configProfile: { name: 'DE_PRIMARY_2' },
+      }),
+    );
+  });
+
+  it('picks a name free in both node and config profile namespaces', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_PRIMARY_2' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:primary');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_PRIMARY_3' }),
+        configProfile: { name: 'DE_PRIMARY_3' },
+      }),
     );
   });
 
@@ -198,8 +240,12 @@ describe('node_type step', () => {
 
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
-      expect.objectContaining({ node: expect.objectContaining({ name: 'DE_PRIMARY' }) }),
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_PRIMARY' }),
+        configProfile: { name: 'DE_PRIMARY' },
+        currentHost: { remark: 'DE_PRIMARY' },
+      }),
     );
-    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'config_profile_name');
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_address');
   });
 });

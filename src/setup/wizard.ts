@@ -8,7 +8,7 @@ import { runJungleSetup } from '../server-scripts/jungle-setup.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
 import { getXrayBalancerTemplate } from '../xray-template/balancer-template.js';
-import { type NodeType, resolveNodeName } from './node-naming.js';
+import { type NodeType, resolveNodeName, resolveUniqueName } from './node-naming.js';
 import {
   advanceStep,
   buildFinalConfig,
@@ -27,10 +27,6 @@ function isValidHost(value: string): boolean {
 
 function isValidCountryCode(value: string): boolean {
   return /^[A-Za-z]{2}$/.test(value);
-}
-
-function isValidProfileName(value: string): boolean {
-  return /^[A-Za-z0-9_\s-]{2,30}$/.test(value);
 }
 
 function isValidSquadName(value: string): boolean {
@@ -99,26 +95,8 @@ async function sendNodeTypePrompt(ctx: Context, countryCode: string): Promise<vo
   );
 }
 
-async function sendConfigProfileNamePrompt(ctx: Context): Promise<void> {
-  await sendPrompt(
-    ctx,
-    '📋 <b>Config Profile [1/2]</b>\n\n' +
-      'Enter the config profile name (2–30 chars, letters/numbers/underscores/dashes/spaces):',
-  );
-}
-
-async function sendHostRemarkPrompt(ctx: Context, index: number): Promise<void> {
-  await sendPrompt(
-    ctx,
-    `🌐 <b>Host ${index + 1} [1/2]</b>\n\nEnter the host display name (1–100 chars):`,
-  );
-}
-
 async function sendHostAddressPrompt(ctx: Context, index: number): Promise<void> {
-  await sendPrompt(
-    ctx,
-    `🌐 <b>Host ${index + 1} [2/2]</b>\n\nEnter the host address (IP or domain):`,
-  );
+  await sendPrompt(ctx, `🌐 <b>Host ${index + 1}</b>\n\nEnter the host address (IP or domain):`);
 }
 
 async function sendHostMorePrompt(ctx: Context): Promise<void> {
@@ -213,11 +191,31 @@ async function finalizeCurrentHost(userId: number, ctx: Context): Promise<void> 
     return;
   }
 
-  const host: HostConfig = { remark: current.remark, address: current.address };
+  let remark = current.remark;
+  const panel = session.config.panel;
+  if (panel?.url && panel.apiToken) {
+    try {
+      const remnawave = createRemnawaveClient({ baseUrl: panel.url, apiToken: panel.apiToken });
+      const existingHosts = await remnawave.hosts.list();
+      remark = resolveUniqueName(current.remark, [
+        ...existingHosts.map((h) => h.remark),
+        ...session.config.hosts.map((h) => h.remark),
+      ]);
+    } catch (err) {
+      console.error('[finalizeCurrentHost] failed to list existing hosts:', err);
+    }
+  }
+
+  const host: HostConfig = { remark, address: current.address };
 
   const hosts = [...session.config.hosts, host];
   patchConfig(userId, { hosts, currentHost: undefined });
   advanceStep(userId, 'host_more');
+  if (remark !== current.remark) {
+    await ctx.reply(`✓ Host name: <code>${remark}</code> (adjusted to avoid a duplicate)`, {
+      parse_mode: 'HTML',
+    });
+  }
   await sendHostMorePrompt(ctx);
 }
 
@@ -267,9 +265,6 @@ export async function handleWizardText(ctx: Context): Promise<void> {
           node: { address, port: bc.node.port },
         });
         advanceStep(userId, 'node_country');
-        await ctx.reply(`✓ Panel: <code>${bc.panel.url}</code> (token configured)`, {
-          parse_mode: 'HTML',
-        });
         await sendNodeCountryPrompt(ctx, address);
       } else {
         patchConfig(userId, {
@@ -303,30 +298,6 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       patchConfig(userId, { node: { ...session.config.node, countryCode } });
       advanceStep(userId, 'node_type');
       await sendNodeTypePrompt(ctx, countryCode);
-      break;
-    }
-
-    case 'config_profile_name': {
-      if (!isValidProfileName(text)) {
-        await ctx.reply(
-          '❌ Invalid name. 2–30 chars, letters/numbers/underscores/dashes/spaces only.',
-        );
-        return;
-      }
-      patchConfig(userId, { configProfile: { name: text }, currentHost: {} });
-      advanceStep(userId, 'host_remark');
-      await sendHostRemarkPrompt(ctx, 0);
-      break;
-    }
-
-    case 'host_remark': {
-      if (!text || text.length > 100) {
-        await ctx.reply('❌ Display name must be 1–100 characters.');
-        return;
-      }
-      patchConfig(userId, { currentHost: { remark: text } });
-      advanceStep(userId, 'host_address');
-      await sendHostAddressPrompt(ctx, session.config.hosts.length);
       break;
     }
 
@@ -470,28 +441,36 @@ async function handleNodeType(
   let name = `${countryCode}_${nodeType}`;
   try {
     const remnawave = createRemnawaveClient({ baseUrl: panel.url, apiToken: panel.apiToken });
-    const existingNodes = await remnawave.nodes.list();
-    name = resolveNodeName(
-      countryCode,
-      nodeType,
-      existingNodes.map((n) => n.name),
-    );
+    const [existingNodes, existingProfiles] = await Promise.all([
+      remnawave.nodes.list(),
+      remnawave.configProfiles.listAll(),
+    ]);
+    name = resolveNodeName(countryCode, nodeType, [
+      ...existingNodes.map((n) => n.name),
+      ...existingProfiles.map((p) => p.name),
+    ]);
   } catch (err) {
-    console.error('[handleNodeType] failed to list existing nodes:', err);
+    console.error('[handleNodeType] failed to list existing nodes/profiles:', err);
   }
 
-  patchConfig(userId, { node: { ...session.config.node, name, type: nodeType } });
-  advanceStep(userId, 'config_profile_name');
-  await ctx.reply(`✓ Node name: <code>${name}</code>`, { parse_mode: 'HTML' });
-  await sendConfigProfileNamePrompt(ctx);
+  patchConfig(userId, {
+    node: { ...session.config.node, name, type: nodeType },
+    configProfile: { name },
+    currentHost: { remark: name },
+  });
+  advanceStep(userId, 'host_address');
+  await ctx.reply(`✓ Node name: <code>${name}</code>\n✓ Config profile: <code>${name}</code>`, {
+    parse_mode: 'HTML',
+  });
+  await sendHostAddressPrompt(ctx, 0);
 }
 
 async function handleYes(userId: number, session: WizardSession, ctx: Context): Promise<void> {
   switch (session.step) {
     case 'host_more': {
-      patchConfig(userId, { currentHost: {} });
-      advanceStep(userId, 'host_remark');
-      await sendHostRemarkPrompt(ctx, session.config.hosts.length);
+      patchConfig(userId, { currentHost: { remark: session.config.node?.name } });
+      advanceStep(userId, 'host_address');
+      await sendHostAddressPrompt(ctx, session.config.hosts.length);
       break;
     }
     case 'squad_prompt': {

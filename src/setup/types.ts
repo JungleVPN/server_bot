@@ -59,8 +59,6 @@ export type WizardStep =
   | 'node_port'
   | 'node_country'
   | 'node_type'
-  | 'config_profile_name'
-  | 'host_remark'
   | 'host_address'
   | 'host_more'
   | 'squad_prompt'
