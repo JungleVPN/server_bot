@@ -31,6 +31,7 @@ vi.mock('../../bot-config/store.js', () => ({
     ssh: { port: 22, username: 'root' },
     panel: { url: 'http://panel.local', apiToken: '' },
     node: { port: 2222 },
+    cloudflare: {},
   })),
   setPanelApiToken: vi.fn(),
 }));

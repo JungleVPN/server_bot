@@ -14,6 +14,10 @@ const botConfig: BotConfig = {
   node: {
     port: Number(process.env.NODE_PORT ?? 2222),
   },
+  cloudflare: {
+    apiToken: process.env.CF_API_TOKEN,
+    zoneName: process.env.CF_ZONE_NAME,
+  },
 };
 
 export function getBotConfig(): Readonly<BotConfig> {

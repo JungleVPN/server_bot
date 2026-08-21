@@ -1,5 +1,6 @@
 import { type Context, InlineKeyboard } from 'grammy';
 import { getBotConfig, setPanelApiToken } from '../bot-config/store.js';
+import { ensureDnsRecord } from '../cloudflare/dns.js';
 import { config as botConfig } from '../config.js';
 import { installRemnawaveNode } from '../node-install/install.js';
 import { createRemnawaveClient } from '../remnawave/client.js';
@@ -578,6 +579,38 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
     baseUrl: config.panel.url,
     apiToken: config.panel.apiToken,
   });
+
+  // ── Phase 0: DNS (must land before any server installation begins) ────────
+
+  if (process.env.NODE_ENV !== 'development') {
+    const selfstealDomain = config.hosts[0]?.address;
+    const { cloudflare } = getBotConfig();
+    if (selfstealDomain && cloudflare.apiToken && cloudflare.zoneName) {
+      await reply(`🌐 <b>Configuring DNS for <code>${selfstealDomain}</code>…</b>`);
+      const dnsResult = await ensureDnsRecord(
+        { apiToken: cloudflare.apiToken, zoneName: cloudflare.zoneName },
+        { name: selfstealDomain, content: config.ssh.host },
+      );
+
+      if (dnsResult.status === 'created') {
+        await reply(
+          `✅ DNS A record created: <code>${selfstealDomain}</code> → <code>${config.ssh.host}</code>`,
+        );
+      } else if (dnsResult.status === 'skipped') {
+        await reply(
+          `ℹ️ DNS record for <code>${selfstealDomain}</code> already exists (→ <code>${dnsResult.existingContent}</code>) — skipping and continuing.`,
+        );
+      } else {
+        await reply(
+          `⚠️ <b>DNS setup failed:</b> ${dnsResult.error}\n\nContinuing with installation.`,
+        );
+      }
+    } else if (selfstealDomain) {
+      await reply(
+        'ℹ️ Cloudflare credentials not configured (CF_API_TOKEN / CF_ZONE_NAME) — skipping automatic DNS setup.',
+      );
+    }
+  }
 
   if (process.env.NODE_ENV === 'development') {
     await reply('🔧 <b>Dev mode — skipping SSH, key copy, and node installation.</b>');

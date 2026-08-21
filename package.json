@@ -29,6 +29,7 @@
   "homepage": "https://github.com/JungleVPN/server_bot#readme",
   "dependencies": {
     "@remnawave/backend-contract": "^2.8.35",
+    "cloudflare": "^7.1.0",
     "dotenv": "^17.4.2",
     "grammy": "^1.45.1",
     "ssh2": "^1.17.0"

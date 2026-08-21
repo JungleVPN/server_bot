@@ -11,4 +11,8 @@ export type BotConfig = {
   node: {
     port: number;
   };
+  cloudflare: {
+    apiToken?: string;
+    zoneName?: string;
+  };
 };
