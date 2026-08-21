@@ -29,10 +29,6 @@ function isValidCountryCode(value: string): boolean {
   return /^[A-Za-z]{2}$/.test(value);
 }
 
-function isValidSquadName(value: string): boolean {
-  return /^[A-Za-z0-9_\s-]{2,30}$/.test(value);
-}
-
 // ---- Prompt senders ----
 
 async function sendPrompt(ctx: Context, text: string, keyboard?: InlineKeyboard): Promise<void> {
@@ -102,34 +98,6 @@ async function sendHostAddressPrompt(ctx: Context, index: number): Promise<void>
 async function sendHostMorePrompt(ctx: Context): Promise<void> {
   const kb = new InlineKeyboard().text('Add another host', 'wz:yes').text('Done', 'wz:no');
   await sendPrompt(ctx, '🌐 <b>Hosts</b>\n\nAdd another host?', kb);
-}
-
-async function sendSquadPrompt(ctx: Context): Promise<void> {
-  const kb = new InlineKeyboard().text('Yes', 'wz:yes').text('Skip', 'wz:no');
-  await sendPrompt(ctx, '👥 <b>Squads (optional)</b>\n\nDo you want to configure squads?', kb);
-}
-
-async function sendSquadNamePrompt(ctx: Context, index: number): Promise<void> {
-  await sendPrompt(ctx, `👥 <b>Squad ${index + 1}</b>\n\nEnter the squad name (2–30 chars):`);
-}
-
-async function sendSquadMorePrompt(ctx: Context): Promise<void> {
-  const kb = new InlineKeyboard().text('Add another squad', 'wz:yes').text('Done', 'wz:no');
-  await sendPrompt(ctx, '👥 <b>Squads</b>\n\nAdd another squad?', kb);
-}
-
-async function sendServiceUserPrompt(ctx: Context): Promise<void> {
-  const kb = new InlineKeyboard().text('Yes', 'wz:yes').text('No', 'wz:no');
-  await sendPrompt(
-    ctx,
-    '👤 <b>Service User (optional)</b>\n\nCreate a dedicated service user on the server?',
-    kb,
-  );
-}
-
-async function sendServiceUserNamePrompt(ctx: Context): Promise<void> {
-  const kb = new InlineKeyboard().text('Use default (remnawave)', 'wz:def');
-  await sendPrompt(ctx, '👤 <b>Service User</b>\n\nEnter the username, or use the default:', kb);
 }
 
 function buildSummary(session: WizardSession): string {
@@ -312,35 +280,8 @@ export async function handleWizardText(ctx: Context): Promise<void> {
     }
 
     case 'host_more':
-    case 'squad_prompt':
-    case 'squad_more':
-    case 'service_user_prompt':
     case 'node_type': {
       await ctx.reply('👆 Please use the buttons to answer.');
-      break;
-    }
-
-    case 'squad_name': {
-      if (!isValidSquadName(text)) {
-        await ctx.reply(
-          '❌ Invalid name. 2–30 chars, letters/numbers/underscores/dashes/spaces only.',
-        );
-        return;
-      }
-      const squads = [...session.config.squads, { name: text }];
-      patchConfig(userId, { squads });
-      advanceStep(userId, 'squad_more');
-      await sendSquadMorePrompt(ctx);
-      break;
-    }
-
-    case 'service_user_name': {
-      if (!text || /\s/.test(text)) {
-        await ctx.reply('❌ Invalid username. No spaces allowed.');
-        return;
-      }
-      patchConfig(userId, { serviceUser: { create: true, username: text } });
-      await finalizeWizard(userId, ctx);
       break;
     }
 
@@ -414,11 +355,6 @@ async function handleDefault(userId: number, session: WizardSession, ctx: Contex
       await sendNodeTypePrompt(ctx, 'XX');
       break;
     }
-    case 'service_user_name': {
-      patchConfig(userId, { serviceUser: { create: true, username: 'remnawave' } });
-      await finalizeWizard(userId, ctx);
-      break;
-    }
     default: {
       await ctx.reply('❌ No default available for this step.');
     }
@@ -473,21 +409,6 @@ async function handleYes(userId: number, session: WizardSession, ctx: Context): 
       await sendHostAddressPrompt(ctx, session.config.hosts.length);
       break;
     }
-    case 'squad_prompt': {
-      advanceStep(userId, 'squad_name');
-      await sendSquadNamePrompt(ctx, 0);
-      break;
-    }
-    case 'squad_more': {
-      advanceStep(userId, 'squad_name');
-      await sendSquadNamePrompt(ctx, session.config.squads.length);
-      break;
-    }
-    case 'service_user_prompt': {
-      advanceStep(userId, 'service_user_name');
-      await sendServiceUserNamePrompt(ctx);
-      break;
-    }
     default:
       break;
   }
@@ -496,17 +417,6 @@ async function handleYes(userId: number, session: WizardSession, ctx: Context): 
 async function handleNo(userId: number, session: WizardSession, ctx: Context): Promise<void> {
   switch (session.step) {
     case 'host_more': {
-      advanceStep(userId, 'squad_prompt');
-      await sendSquadPrompt(ctx);
-      break;
-    }
-    case 'squad_prompt':
-    case 'squad_more': {
-      advanceStep(userId, 'service_user_prompt');
-      await sendServiceUserPrompt(ctx);
-      break;
-    }
-    case 'service_user_prompt': {
       patchConfig(userId, { serviceUser: { create: false } });
       await finalizeWizard(userId, ctx);
       break;

@@ -61,11 +61,6 @@ export type WizardStep =
   | 'node_type'
   | 'host_address'
   | 'host_more'
-  | 'squad_prompt'
-  | 'squad_name'
-  | 'squad_more'
-  | 'service_user_prompt'
-  | 'service_user_name'
   | 'complete';
 
 export type WizardConfig = {
