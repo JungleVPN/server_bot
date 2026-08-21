@@ -23,6 +23,7 @@ vi.mock('../../bot-config/store.js', () => ({
     ssh: { port: 22, username: 'root' },
     panel: { url: 'http://panel.local', apiToken: 'tok' },
     node: { port: 2222 },
+    cloudflare: { zoneName: 'junglenode.win' },
   })),
   setPanelApiToken: vi.fn(),
 }));
@@ -150,10 +151,9 @@ describe('node_type step', () => {
       expect.objectContaining({
         node: expect.objectContaining({ name: 'DE_PRIMARY', type: 'PRIMARY' }),
         configProfile: { name: 'DE_PRIMARY' },
-        currentHost: { remark: 'DE_PRIMARY' },
       }),
     );
-    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_address');
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
   });
 
   it('wz:fallback and wz:bridge use the matching role suffix and store the role', async () => {
@@ -243,9 +243,8 @@ describe('node_type step', () => {
       expect.objectContaining({
         node: expect.objectContaining({ name: 'DE_PRIMARY' }),
         configProfile: { name: 'DE_PRIMARY' },
-        currentHost: { remark: 'DE_PRIMARY' },
       }),
     );
-    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_address');
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
   });
 });

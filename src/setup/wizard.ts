@@ -10,7 +10,12 @@ import { runJungleSetup } from '../server-scripts/jungle-setup.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
 import { getXrayBalancerTemplate } from '../xray-template/balancer-template.js';
-import { type NodeType, resolveNodeName, resolveUniqueName } from './node-naming.js';
+import {
+  buildHostAddress,
+  type NodeType,
+  resolveNodeName,
+  resolveUniqueName,
+} from './node-naming.js';
 import {
   advanceStep,
   buildFinalConfig,
@@ -97,10 +102,6 @@ async function sendNodeTypePrompt(ctx: Context, countryCode: string): Promise<vo
   );
 }
 
-async function sendHostAddressPrompt(ctx: Context, index: number): Promise<void> {
-  await sendPrompt(ctx, `🌐 <b>Host ${index + 1}</b>\n\nEnter the host address (IP or domain):`);
-}
-
 async function sendHostMorePrompt(ctx: Context): Promise<void> {
   const kb = new InlineKeyboard().text('Add another host', 'wz:yes').text('Done', 'wz:no');
   await sendPrompt(ctx, '🌐 <b>Hosts</b>\n\nAdd another host?', kb);
@@ -154,42 +155,41 @@ async function sendSummary(ctx: Context, session: WizardSession): Promise<void> 
 
 // ---- Finalizers ----
 
-async function finalizeCurrentHost(userId: number, ctx: Context): Promise<void> {
+async function finalizeHost(userId: number, baseRemark: string, ctx: Context): Promise<void> {
   const session = getSession(userId);
   if (!session) return;
 
-  const current = session.config.currentHost;
-  if (!current?.remark || !current.address) {
-    await ctx.reply('❌ Host data is incomplete. Use /setup to restart.');
+  const zoneName = getBotConfig().cloudflare.zoneName;
+  if (!zoneName) {
+    await ctx.reply('❌ CF_ZONE_NAME is not configured. Set it and use /setup to restart.');
     clearSession(userId);
     return;
   }
 
-  let remark = current.remark;
+  let remark = baseRemark;
   const panel = session.config.panel;
   if (panel?.url && panel.apiToken) {
     try {
       const remnawave = createRemnawaveClient({ baseUrl: panel.url, apiToken: panel.apiToken });
       const existingHosts = await remnawave.hosts.list();
-      remark = resolveUniqueName(current.remark, [
+      remark = resolveUniqueName(baseRemark, [
         ...existingHosts.map((h) => h.remark),
         ...session.config.hosts.map((h) => h.remark),
       ]);
     } catch (err) {
-      console.error('[finalizeCurrentHost] failed to list existing hosts:', err);
+      console.error('[finalizeHost] failed to list existing hosts:', err);
     }
   }
 
-  const host: HostConfig = { remark, address: current.address };
+  const host: HostConfig = { remark, address: buildHostAddress(remark, zoneName) };
 
   const hosts = [...session.config.hosts, host];
-  patchConfig(userId, { hosts, currentHost: undefined });
+  patchConfig(userId, { hosts });
   advanceStep(userId, 'host_more');
-  if (remark !== current.remark) {
-    await ctx.reply(`✓ Host name: <code>${remark}</code> (adjusted to avoid a duplicate)`, {
-      parse_mode: 'HTML',
-    });
-  }
+  const adjustedNote = remark !== baseRemark ? ' (adjusted to avoid a duplicate)' : '';
+  await ctx.reply(`✓ Host: <code>${remark}</code> → <code>${host.address}</code>${adjustedNote}`, {
+    parse_mode: 'HTML',
+  });
   await sendHostMorePrompt(ctx);
 }
 
@@ -272,16 +272,6 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       patchConfig(userId, { node: { ...session.config.node, countryCode } });
       advanceStep(userId, 'node_type');
       await sendNodeTypePrompt(ctx, countryCode);
-      break;
-    }
-
-    case 'host_address': {
-      if (!isValidHost(text)) {
-        await ctx.reply('❌ Invalid address. Enter a valid IP or domain.');
-        return;
-      }
-      patchConfig(userId, { currentHost: { ...session.config.currentHost, address: text } });
-      await finalizeCurrentHost(userId, ctx);
       break;
     }
 
@@ -398,21 +388,22 @@ async function handleNodeType(
   patchConfig(userId, {
     node: { ...session.config.node, name, type: nodeType },
     configProfile: { name },
-    currentHost: { remark: name },
   });
-  advanceStep(userId, 'host_address');
   await ctx.reply(`✓ Node name: <code>${name}</code>\n✓ Config profile: <code>${name}</code>`, {
     parse_mode: 'HTML',
   });
-  await sendHostAddressPrompt(ctx, 0);
+  await finalizeHost(userId, name, ctx);
 }
 
 async function handleYes(userId: number, session: WizardSession, ctx: Context): Promise<void> {
   switch (session.step) {
     case 'host_more': {
-      patchConfig(userId, { currentHost: { remark: session.config.node?.name } });
-      advanceStep(userId, 'host_address');
-      await sendHostAddressPrompt(ctx, session.config.hosts.length);
+      const name = session.config.node?.name;
+      if (!name) {
+        await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
+        return;
+      }
+      await finalizeHost(userId, name, ctx);
       break;
     }
     default:
@@ -686,7 +677,7 @@ async function handleConfirm(userId: number, session: WizardSession, ctx: Contex
         }
       }
 
-      if (hasJungleSetupRun(config.ssh.host)) {
+      if (!hasJungleSetupRun(config.ssh.host)) {
         await reply('🌿 <b>Jungle server scripts already ran for this host — skipping.</b>');
       } else {
         await reply('🌿 <b>Running Jungle server scripts…</b>');

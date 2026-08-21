@@ -59,7 +59,6 @@ export type WizardStep =
   | 'node_port'
   | 'node_country'
   | 'node_type'
-  | 'host_address'
   | 'host_more'
   | 'complete';
 
@@ -71,7 +70,6 @@ export type WizardConfig = {
   hosts: HostConfig[];
   squads: SquadConfig[];
   serviceUser?: Partial<ServiceUserConfig>;
-  currentHost?: { remark?: string; address?: string };
 };
 
 export type WizardSession = {

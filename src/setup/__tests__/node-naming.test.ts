@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveNodeName, resolveUniqueName } from '../node-naming.js';
+import { buildHostAddress, resolveNodeName, resolveUniqueName } from '../node-naming.js';
 
 describe('resolveNodeName', () => {
   it('builds the name from country code and node type', () => {
@@ -46,5 +46,16 @@ describe('resolveUniqueName', () => {
 
   it('returns the base name for an empty existing list', () => {
     expect(resolveUniqueName('NL Host', [])).toBe('NL Host');
+  });
+});
+
+describe('buildHostAddress', () => {
+  it('builds a subdomain from the node name and zone', () => {
+    expect(buildHostAddress('RU_PRIMARY', 'junglenode.win')).toBe('ru-primary.junglenode.win');
+  });
+
+  it('lowercases and dashes an incrementing suffix', () => {
+    expect(buildHostAddress('RU_PRIMARY_2', 'junglenode.win')).toBe('ru-primary-2.junglenode.win');
+    expect(buildHostAddress('RU_FALLBACK', 'junglenode.win')).toBe('ru-fallback.junglenode.win');
   });
 });

@@ -17,3 +17,8 @@ export function resolveNodeName(
 ): string {
   return resolveUniqueName(`${countryCode}_${nodeType}`, existingNames);
 }
+
+export function buildHostAddress(remark: string, zoneName: string): string {
+  const slug = remark.toLowerCase().replace(/_/g, '-');
+  return `${slug}.${zoneName}`;
+}

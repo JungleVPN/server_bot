@@ -23,6 +23,7 @@ vi.mock('../../bot-config/store.js', () => ({
     ssh: { port: 22, username: 'root' },
     panel: { url: 'http://panel.local', apiToken: 'tok' },
     node: { port: 2222 },
+    cloudflare: { zoneName: 'junglenode.win' },
   })),
   setPanelApiToken: vi.fn(),
 }));
@@ -44,35 +45,43 @@ vi.mock('../../remnawave/client.js', () => ({
   })),
 }));
 
+import { getBotConfig } from '../../bot-config/store.js';
 import { advanceStep, getSession, patchConfig } from '../state.js';
-import { handleWizardText } from '../wizard.js';
+import { handleWizardCallback } from '../wizard.js';
 
 const mockGetSession = vi.mocked(getSession);
 const mockPatchConfig = vi.mocked(patchConfig);
 const mockAdvanceStep = vi.mocked(advanceStep);
+const mockGetBotConfig = vi.mocked(getBotConfig);
 
 const USER_ID = 42;
 
 function makeSession(
   overrides: { step?: WizardSession['step']; config?: Partial<WizardConfig> } = {},
-): WizardSession {
+) {
   return {
-    step: overrides.step ?? 'host_address',
+    step: overrides.step ?? 'host_more',
     config: {
       ssh: { host: '1.2.3.4', port: 22, username: 'root', password: 's3cr3t' },
       panel: { url: 'http://panel.local', apiToken: 'tok' },
+      node: {
+        name: 'DE_PRIMARY',
+        address: '1.2.3.4',
+        port: 2222,
+        countryCode: 'DE',
+        type: 'PRIMARY',
+      },
       hosts: [],
       squads: [],
-      currentHost: { remark: 'DE Host' },
       ...overrides.config,
     },
-  };
+  } satisfies WizardSession;
 }
 
 function makeCtx() {
   return {
     from: { id: USER_ID },
-    message: { text: 'de.example.com' },
+    message: { text: '' },
     answerCallbackQuery: vi.fn(),
     reply: vi.fn(),
   };
@@ -81,78 +90,96 @@ function makeCtx() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockHostsList.mockResolvedValue([]);
+  mockGetBotConfig.mockReturnValue({
+    ssh: { port: 22, username: 'root', newPort: 1702 },
+    panel: { url: 'http://panel.local', apiToken: 'tok' },
+    node: { port: 2222 },
+    cloudflare: { zoneName: 'junglenode.win' },
+  });
 });
 
-describe('host_address step — host name uniqueness', () => {
-  it('keeps the entered remark when it does not collide with existing hosts', async () => {
-    mockGetSession.mockReturnValue(
-      makeSession({ config: { currentHost: { remark: 'DE Host', address: 'de.example.com' } } }),
-    );
-    mockHostsList.mockResolvedValue([{ remark: 'NL Host' }]);
+describe('host_more → yes — subdomain construction from node name', () => {
+  it('builds an address from the node name and CF_ZONE_NAME', async () => {
+    mockGetSession.mockReturnValue(makeSession());
     const ctx = makeCtx();
 
-    await handleWizardText(ctx as never);
+    await handleWizardCallback(ctx as never, 'wz:yes');
 
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
-      expect.objectContaining({ hosts: [{ remark: 'DE Host', address: 'de.example.com' }] }),
+      expect.objectContaining({
+        hosts: [{ remark: 'DE_PRIMARY', address: 'de-primary.junglenode.win' }],
+      }),
     );
     expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
   });
 
   it('appends an incrementing count when the remark already exists on the panel', async () => {
-    mockGetSession.mockReturnValue(
-      makeSession({ config: { currentHost: { remark: 'DE Host', address: 'de.example.com' } } }),
-    );
-    mockHostsList.mockResolvedValue([{ remark: 'DE Host' }]);
+    mockGetSession.mockReturnValue(makeSession());
+    mockHostsList.mockResolvedValue([{ remark: 'DE_PRIMARY' }]);
     const ctx = makeCtx();
 
-    await handleWizardText(ctx as never);
+    await handleWizardCallback(ctx as never, 'wz:yes');
 
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
-      expect.objectContaining({ hosts: [{ remark: 'DE Host_2', address: 'de.example.com' }] }),
+      expect.objectContaining({
+        hosts: [{ remark: 'DE_PRIMARY_2', address: 'de-primary-2.junglenode.win' }],
+      }),
     );
   });
 
   it('also checks against hosts already added earlier in this wizard run', async () => {
     mockGetSession.mockReturnValue(
       makeSession({
-        config: {
-          currentHost: { remark: 'DE Host', address: 'de2.example.com' },
-          hosts: [{ remark: 'DE Host', address: 'de1.example.com' }],
-        },
+        config: { hosts: [{ remark: 'DE_PRIMARY', address: 'de-primary.junglenode.win' }] },
       }),
     );
     mockHostsList.mockResolvedValue([]);
     const ctx = makeCtx();
 
-    await handleWizardText(ctx as never);
+    await handleWizardCallback(ctx as never, 'wz:yes');
 
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
       expect.objectContaining({
         hosts: [
-          { remark: 'DE Host', address: 'de1.example.com' },
-          { remark: 'DE Host_2', address: 'de2.example.com' },
+          { remark: 'DE_PRIMARY', address: 'de-primary.junglenode.win' },
+          { remark: 'DE_PRIMARY_2', address: 'de-primary-2.junglenode.win' },
         ],
       }),
     );
   });
 
-  it('falls back to the entered remark when listing existing hosts fails', async () => {
-    mockGetSession.mockReturnValue(
-      makeSession({ config: { currentHost: { remark: 'DE Host', address: 'de.example.com' } } }),
-    );
+  it('falls back to the node name when listing existing hosts fails', async () => {
+    mockGetSession.mockReturnValue(makeSession());
     mockHostsList.mockRejectedValue(new Error('panel unreachable'));
     const ctx = makeCtx();
 
-    await handleWizardText(ctx as never);
+    await handleWizardCallback(ctx as never, 'wz:yes');
 
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
-      expect.objectContaining({ hosts: [{ remark: 'DE Host', address: 'de.example.com' }] }),
+      expect.objectContaining({
+        hosts: [{ remark: 'DE_PRIMARY', address: 'de-primary.junglenode.win' }],
+      }),
     );
     expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
+  });
+
+  it('reports an error and aborts when CF_ZONE_NAME is not configured', async () => {
+    mockGetSession.mockReturnValue(makeSession());
+    mockGetBotConfig.mockReturnValue({
+      ssh: { port: 22, username: 'root', newPort: 1702 },
+      panel: { url: 'http://panel.local', apiToken: 'tok' },
+      node: { port: 2222 },
+      cloudflare: {},
+    });
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:yes');
+
+    expect(ctx.reply).toHaveBeenCalledWith(expect.stringContaining('CF_ZONE_NAME'));
+    expect(mockPatchConfig).not.toHaveBeenCalled();
   });
 });

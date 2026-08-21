@@ -81,9 +81,9 @@ vi.mock('../../server-scripts/jungle-setup.js', () => ({
 
 import { installRemnawaveNode } from '../../node-install/install.js';
 import { createRemnawaveClient } from '../../remnawave/client.js';
+import { runJungleSetup } from '../../server-scripts/jungle-setup.js';
 import { connectSsh } from '../../ssh/client.js';
 import { copyMasterKey } from '../../ssh/copy-master-key.js';
-import { runJungleSetup } from '../../server-scripts/jungle-setup.js';
 import {
   buildFinalConfig,
   getSession,
