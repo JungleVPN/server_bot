@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SetupConfig } from '../types.js';
 import { handleWizardCallback } from '../wizard.js';
 
+const mockNodesCreate = vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' });
+
 const mockConnection = {
   exec: vi.fn(),
   disconnect: vi.fn(),
@@ -53,7 +55,7 @@ vi.mock('../../remnawave/client.js', () => ({
   createRemnawaveClient: vi.fn(() => ({
     keygen: { getPubKey: vi.fn().mockResolvedValue('test-pub-key') },
     nodes: {
-      create: vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' }),
+      create: mockNodesCreate,
       restart: vi.fn().mockResolvedValue({ eventSent: true }),
     },
     configProfiles: {
@@ -132,7 +134,11 @@ function makeCtx(replies: string[] = []) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockGetSession.mockReturnValue({ step: 'complete', config: { hosts: [], squads: [] } });
+  mockGetSession.mockReturnValue({
+    mode: 'full',
+    step: 'complete',
+    config: { hosts: [], squads: [] },
+  });
   mockBuildFinalConfig.mockReturnValue(makeSetupConfig());
   mockConnectSsh.mockResolvedValue(mockConnection);
   mockConnection.exec.mockResolvedValue({ stdout: '1.2.3.4\n', stderr: '', exitCode: 0 });
@@ -439,6 +445,20 @@ describe('wz:confirm — host configuration', () => {
     );
   });
 
+  it('creates the host with the firefox fingerprint', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'DE Host', address: 'de.example.com' }],
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ fingerprint: 'firefox' }),
+    );
+  });
+
   it('creates the host with the profile UUID and first inbound UUID', async () => {
     mockBuildFinalConfig.mockReturnValueOnce({
       ...makeSetupConfig(),
@@ -712,5 +732,17 @@ describe('wz:confirm — jungle setup memory', () => {
 
     expect(mockRunJungleSetup).not.toHaveBeenCalled();
     expect(replies.some((r) => r.toLowerCase().includes('jungle'))).toBe(true);
+  });
+});
+
+describe('wz:confirm — full setup', () => {
+  it('creates the node in the panel', async () => {
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockNodesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'node-1', address: '1.2.3.4', port: 2222 }),
+    );
   });
 });

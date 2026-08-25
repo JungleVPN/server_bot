@@ -39,11 +39,13 @@ vi.mock('../../config.js', () => ({
 
 const mockNodesList = vi.fn();
 const mockConfigProfilesListAll = vi.fn();
+const mockHostsList = vi.fn();
 
 vi.mock('../../remnawave/client.js', () => ({
   createRemnawaveClient: vi.fn(() => ({
     nodes: { list: mockNodesList },
     configProfiles: { listAll: mockConfigProfilesListAll },
+    hosts: { list: mockHostsList },
   })),
 }));
 
@@ -58,6 +60,7 @@ const USER_ID = 42;
 
 function makeSession(overrides: Partial<WizardSession> = {}): WizardSession {
   return {
+    mode: 'full',
     step: 'node_country',
     config: {
       ssh: { host: '1.2.3.4', port: 22, username: 'root', password: 's3cr3t' },
@@ -83,6 +86,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockNodesList.mockResolvedValue([]);
   mockConfigProfilesListAll.mockResolvedValue([]);
+  mockHostsList.mockResolvedValue([]);
 });
 
 describe('node_country step', () => {
@@ -183,7 +187,23 @@ describe('node_type step', () => {
 
   it('appends an incrementing count when the base name already exists among nodes', async () => {
     mockGetSession.mockReturnValue(makeTypeSession());
-    mockNodesList.mockResolvedValue([{ name: 'DE_PRIMARY' }, { name: 'DE_PRIMARY_2' }]);
+    mockNodesList.mockResolvedValue([{ name: 'DE_FALLBACK' }, { name: 'DE_FALLBACK_2' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:fallback');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_FALLBACK_3' }),
+        configProfile: { name: 'DE_FALLBACK_3' },
+      }),
+    );
+  });
+
+  it('falls back to FALLBACK when the country already has a primary node', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
     const ctx = makeCtx();
 
     await handleWizardCallback(ctx as never, 'wz:primary');
@@ -191,15 +211,41 @@ describe('node_type step', () => {
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
       expect.objectContaining({
-        node: expect.objectContaining({ name: 'DE_PRIMARY_3' }),
-        configProfile: { name: 'DE_PRIMARY_3' },
+        node: expect.objectContaining({ name: 'DE_FALLBACK', type: 'FALLBACK' }),
+        configProfile: { name: 'DE_FALLBACK' },
       }),
     );
   });
 
-  it('appends an incrementing count when the base name already exists among config profiles', async () => {
+  it('tells the user why the role was changed to FALLBACK', async () => {
     mockGetSession.mockReturnValue(makeTypeSession());
-    mockNodesList.mockResolvedValue([]);
+    mockNodesList.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:primary');
+
+    expect(ctx.reply).toHaveBeenCalledWith(expect.stringContaining('FALLBACK'), expect.anything());
+  });
+
+  it('keeps PRIMARY when only another country has primaries', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockResolvedValue([{ name: 'NL_PRIMARY' }]);
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'NL_PRIMARY' }]);
+    mockHostsList.mockResolvedValue([{ remark: 'NL_PRIMARY' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:primary');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_PRIMARY', type: 'PRIMARY' }),
+      }),
+    );
+  });
+
+  it('falls back to FALLBACK when the country already has a primary config profile', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
     mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
     const ctx = makeCtx();
 
@@ -208,16 +254,15 @@ describe('node_type step', () => {
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
       expect.objectContaining({
-        node: expect.objectContaining({ name: 'DE_PRIMARY_2' }),
-        configProfile: { name: 'DE_PRIMARY_2' },
+        node: expect.objectContaining({ name: 'DE_FALLBACK', type: 'FALLBACK' }),
+        configProfile: { name: 'DE_FALLBACK' },
       }),
     );
   });
 
-  it('picks a name free in both node and config profile namespaces', async () => {
+  it('falls back to FALLBACK when the country already has a primary host', async () => {
     mockGetSession.mockReturnValue(makeTypeSession());
-    mockNodesList.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
-    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_PRIMARY_2' }]);
+    mockHostsList.mockResolvedValue([{ remark: 'DE_PRIMARY' }]);
     const ctx = makeCtx();
 
     await handleWizardCallback(ctx as never, 'wz:primary');
@@ -225,8 +270,57 @@ describe('node_type step', () => {
     expect(mockPatchConfig).toHaveBeenCalledWith(
       USER_ID,
       expect.objectContaining({
-        node: expect.objectContaining({ name: 'DE_PRIMARY_3' }),
-        configProfile: { name: 'DE_PRIMARY_3' },
+        node: expect.objectContaining({ name: 'DE_FALLBACK', type: 'FALLBACK' }),
+        configProfile: { name: 'DE_FALLBACK' },
+      }),
+    );
+  });
+
+  it('appends an incrementing count when the base name already exists among config profiles', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_FALLBACK' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:fallback');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_FALLBACK_2' }),
+        configProfile: { name: 'DE_FALLBACK_2' },
+      }),
+    );
+  });
+
+  it('avoids a name already taken by an existing host', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockHostsList.mockResolvedValue([{ remark: 'DE_FALLBACK' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:fallback');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_FALLBACK_2' }),
+        configProfile: { name: 'DE_FALLBACK_2' },
+      }),
+    );
+  });
+
+  it('picks a name free in both node and config profile namespaces', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockResolvedValue([{ name: 'DE_FALLBACK' }]);
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_FALLBACK_2' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:fallback');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_FALLBACK_3' }),
+        configProfile: { name: 'DE_FALLBACK_3' },
       }),
     );
   });

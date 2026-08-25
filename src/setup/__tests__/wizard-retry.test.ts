@@ -21,6 +21,7 @@ vi.mock('../state.js', () => ({
   buildFinalConfig: vi.fn(),
   saveConfirmedConfig: vi.fn(),
   getConfirmedConfig: vi.fn(),
+  getConfirmedPanelConfig: vi.fn(),
   patchConfig: vi.fn(),
   advanceStep: vi.fn(),
   hasJungleSetupRun: vi.fn(),
@@ -133,7 +134,11 @@ function makeCtx(replies: string[] = []) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockGetSession.mockReturnValue({ step: 'complete', config: { hosts: [], squads: [] } });
+  mockGetSession.mockReturnValue({
+    mode: 'full',
+    step: 'complete',
+    config: { hosts: [], squads: [] },
+  });
   mockBuildFinalConfig.mockReturnValue(makeSetupConfig());
   mockConnectSsh.mockResolvedValue(mockConnection);
   mockConnection.exec.mockResolvedValue({ stdout: '1.2.3.4\n', stderr: '', exitCode: 0 });

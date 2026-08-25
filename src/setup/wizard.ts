@@ -20,9 +20,11 @@ import {
 import {
   advanceStep,
   buildFinalConfig,
+  buildPanelConfig,
   clearConfirmProgress,
   clearSession,
   getConfirmedConfig,
+  getConfirmedPanelConfig,
   getSession,
   hasJungleSetupRun,
   isPhaseComplete,
@@ -30,8 +32,9 @@ import {
   markPhaseComplete,
   patchConfig,
   saveConfirmedConfig,
+  saveConfirmedPanelConfig,
 } from './state.js';
-import type { HostConfig, SetupConfig, WizardSession } from './types.js';
+import type { HostConfig, PanelSetupConfig, SetupConfig, WizardSession } from './types.js';
 
 const SELFSTEAL_PORT = 9443;
 
@@ -39,6 +42,11 @@ const SELFSTEAL_PORT = 9443;
 
 function isValidHost(value: string): boolean {
   return value.length > 0 && !/\s/.test(value);
+}
+
+function hasPrimary(countryCode: string, names: readonly string[]): boolean {
+  const prefix = `${countryCode}_PRIMARY`.toUpperCase();
+  return names.some((name) => name.toUpperCase().startsWith(prefix));
 }
 
 function isValidCountryCode(value: string): boolean {
@@ -67,6 +75,16 @@ async function sendSshPasswordPrompt(ctx: Context, host: string): Promise<void> 
       `Port: <code>${bc.ssh.port}</code> · User: <code>${bc.ssh.username}</code>\n\n` +
       'Enter the SSH password:\n\n' +
       '<i>⚠️ Stored in bot memory during setup only.</i>',
+  );
+}
+
+async function sendNodeAddressPrompt(ctx: Context): Promise<void> {
+  const bc = getBotConfig();
+  await sendPrompt(
+    ctx,
+    '📡 <b>Node address</b>\n\n' +
+      `Port: <code>${bc.node.port}</code>\n\n` +
+      'Enter the IP address or hostname of the server the node runs on:',
   );
 }
 
@@ -112,27 +130,17 @@ async function sendHostMorePrompt(ctx: Context): Promise<void> {
   await sendPrompt(ctx, '🌐 <b>Hosts</b>\n\nAdd another host?', kb);
 }
 
-function buildSummary(session: WizardSession): string {
-  const { config } = session;
-  const { ssh, panel, node, configProfile, hosts, squads, serviceUser } = config;
+const mask = (value: string | undefined) => (value ? '•'.repeat(Math.min(value.length, 8)) : '—');
 
-  const mask = (s: string | undefined) => (s ? '•'.repeat(Math.min(s.length, 8)) : '—');
+function buildPanelSummary(config: WizardSession['config']): string {
+  const { panel, node, configProfile, hosts } = config;
 
   const hostsText =
     hosts.length === 0
       ? '  <i>None</i>'
       : hosts.map((h) => `  • <b>${h.remark}</b>: <code>${h.address}</code>`).join('\n');
 
-  const squadsText =
-    squads.length === 0 ? '  <i>None</i>' : squads.map((s) => `  • ${s.name}`).join('\n');
-
   return (
-    '<b>📋 Setup Summary</b>\n\n' +
-    '<b>🖥️ SSH Connection</b>\n' +
-    `  Host: <code>${ssh?.host ?? '—'}</code>\n` +
-    `  Port: <code>${ssh?.port ?? '—'}</code>\n` +
-    `  User: <code>${ssh?.username ?? '—'}</code>\n` +
-    `  Pass: <code>${mask(ssh?.password)}</code>\n\n` +
     '<b>🌐 Remnawave Panel</b>\n' +
     `  URL: <code>${panel?.url ?? '—'}</code>\n` +
     `  Token: <code>${mask(panel?.apiToken)}</code>\n\n` +
@@ -144,7 +152,35 @@ function buildSummary(session: WizardSession): string {
     `  Role: <code>${node?.type ?? '—'}</code>\n\n` +
     '<b>📋 Config Profile</b>\n' +
     `  Name: <code>${configProfile?.name ?? '—'}</code>\n\n` +
-    `<b>🌐 Hosts (${hosts.length})</b>\n${hostsText}\n\n` +
+    `<b>🌐 Hosts (${hosts.length})</b>\n${hostsText}`
+  );
+}
+
+function buildRemnaSummary(session: WizardSession): string {
+  return (
+    '<b>📋 Setup Summary</b>\n\n' +
+    '<i>Panel-only setup — no server work will be performed.</i>\n\n' +
+    `${buildPanelSummary(session.config)}\n\nConfirm the setup?`
+  );
+}
+
+function buildSummary(session: WizardSession): string {
+  if (session.mode === 'remna') return buildRemnaSummary(session);
+
+  const { config } = session;
+  const { ssh, squads, serviceUser } = config;
+
+  const squadsText =
+    squads.length === 0 ? '  <i>None</i>' : squads.map((s) => `  • ${s.name}`).join('\n');
+
+  return (
+    '<b>📋 Setup Summary</b>\n\n' +
+    '<b>🖥️ SSH Connection</b>\n' +
+    `  Host: <code>${ssh?.host ?? '—'}</code>\n` +
+    `  Port: <code>${ssh?.port ?? '—'}</code>\n` +
+    `  User: <code>${ssh?.username ?? '—'}</code>\n` +
+    `  Pass: <code>${mask(ssh?.password)}</code>\n\n` +
+    `${buildPanelSummary(config)}\n\n` +
     `<b>👥 Squads (${squads.length})</b>\n${squadsText}\n\n` +
     '<b>👤 Service User</b>\n' +
     `  Create: ${serviceUser?.create ? 'Yes' : 'No'}` +
@@ -166,7 +202,9 @@ async function finalizeHost(userId: number, baseRemark: string, ctx: Context): P
 
   const zoneName = getBotConfig().cloudflare.zoneName;
   if (!zoneName) {
-    await ctx.reply('❌ CF_ZONE_NAME is not configured. Set it and use /setup to restart.');
+    await ctx.reply(
+      '❌ CF_ZONE_NAME is not configured. Set it and use /full or /remna to restart.',
+    );
     clearSession(userId);
     return;
   }
@@ -291,11 +329,35 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       break;
     }
 
+    case 'node_address': {
+      if (!isValidHost(text)) {
+        await ctx.reply('❌ Invalid address. Enter a valid IP address or hostname.');
+        return;
+      }
+      const bc = getBotConfig();
+
+      if (bc.panel.apiToken) {
+        patchConfig(userId, {
+          panel: { url: bc.panel.url, apiToken: bc.panel.apiToken },
+          node: { address: text, port: bc.node.port },
+        });
+        advanceStep(userId, 'node_country');
+        await sendNodeCountryPrompt(ctx, text);
+      } else {
+        patchConfig(userId, {
+          panel: { url: bc.panel.url },
+          node: { address: text, port: bc.node.port },
+        });
+        advanceStep(userId, 'panel_token');
+        await sendPanelTokenPrompt(ctx);
+      }
+      break;
+    }
+
     // These steps are never reached — auto-filled from bot config
     case 'ssh_port':
     case 'ssh_username':
     case 'panel_url':
-    case 'node_address':
     case 'node_port':
       break;
   }
@@ -344,9 +406,22 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
   }
 
   if (data === 'wz:confirm') {
+    if (session.mode === 'remna') {
+      const panelConfig = buildPanelConfig(session);
+      if (!panelConfig) {
+        await ctx.reply('❌ Setup data is incomplete. Use /remna to start again.');
+        clearSession(userId);
+        return;
+      }
+      saveConfirmedPanelConfig(userId, panelConfig);
+      clearSession(userId);
+      await handleRemnaConfirm(panelConfig, ctx);
+      return;
+    }
+
     const config = buildFinalConfig(session);
     if (!config) {
-      await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
+      await ctx.reply('❌ Setup data is incomplete. Use /full to start again.');
       clearSession(userId);
       return;
     }
@@ -358,7 +433,7 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
 
   if (data === 'wz:cancel') {
     clearSession(userId);
-    await ctx.reply('❌ Setup cancelled. Use /setup to start again.');
+    await ctx.reply('❌ Setup cancelled. Use /full or /remna to start again.');
   }
 }
 
@@ -385,29 +460,50 @@ async function handleNodeType(
   const countryCode = session.config.node?.countryCode;
   const panel = session.config.panel;
   if (!countryCode || !panel?.url || !panel.apiToken) {
-    await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
+    await ctx.reply('❌ Setup data is incomplete. Use /full to start again.');
     return;
   }
 
+  let resolvedType = nodeType;
   let name = `${countryCode}_${nodeType}`;
+  let downgradedFromPrimary = false;
+
   try {
     const remnawave = createRemnawaveClient({ baseUrl: panel.url, apiToken: panel.apiToken });
-    const [existingNodes, existingProfiles] = await Promise.all([
+    const [existingNodes, existingProfiles, existingHosts] = await Promise.all([
       remnawave.nodes.list(),
       remnawave.configProfiles.listAll(),
+      remnawave.hosts.list(),
     ]);
-    name = resolveNodeName(countryCode, nodeType, [
+
+    const takenNames = [
       ...existingNodes.map((n) => n.name),
       ...existingProfiles.map((p) => p.name),
-    ]);
+      ...existingHosts.map((h) => h.remark),
+    ];
+
+    if (nodeType === 'PRIMARY' && hasPrimary(countryCode, takenNames)) {
+      resolvedType = 'FALLBACK';
+      downgradedFromPrimary = true;
+    }
+
+    name = resolveNodeName(countryCode, resolvedType, takenNames);
   } catch (err) {
     console.error('[handleNodeType] failed to list existing nodes/profiles:', err);
   }
 
   patchConfig(userId, {
-    node: { ...session.config.node, name, type: nodeType },
+    node: { ...session.config.node, name, type: resolvedType },
     configProfile: { name },
   });
+
+  if (downgradedFromPrimary) {
+    await ctx.reply(
+      `⚠️ <code>${countryCode}</code> already has a PRIMARY node, profile or host — using role <b>FALLBACK</b> instead.`,
+      { parse_mode: 'HTML' },
+    );
+  }
+
   await ctx.reply(`✓ Node name: <code>${name}</code>\n✓ Config profile: <code>${name}</code>`, {
     parse_mode: 'HTML',
   });
@@ -419,7 +515,7 @@ async function handleYes(userId: number, session: WizardSession, ctx: Context): 
     case 'host_more': {
       const name = session.config.node?.name;
       if (!name) {
-        await ctx.reply('❌ Setup data is incomplete. Use /setup to start again.');
+        await ctx.reply('❌ Setup data is incomplete. Use /full to start again.');
         return;
       }
       await finalizeHost(userId, name, ctx);
@@ -456,8 +552,9 @@ function logApiError(label: string, err: unknown): string {
 
 async function runPanelSetup(
   remnawave: ReturnType<typeof createRemnawaveClient>,
-  config: ReturnType<typeof buildFinalConfig> & object,
+  config: PanelSetupConfig,
   reply: Reply,
+  options: { createNode: boolean } = { createNode: true },
 ): Promise<{ success: boolean }> {
   let profile: Awaited<ReturnType<typeof remnawave.configProfiles.createFromTemplate>>;
   try {
@@ -491,22 +588,23 @@ async function runPanelSetup(
     return { success: false };
   }
 
-  let node: Awaited<ReturnType<typeof remnawave.nodes.create>>;
-  try {
-    node = await remnawave.nodes.create({
-      name: config.node.name,
-      address: config.node.address,
-      port: config.node.port,
-      countryCode: config.node.countryCode,
-      isTrafficTrackingActive: false,
-      configProfile: {
-        activeConfigProfileUuid: profile.uuid,
-        activeInbounds: inboundUuids,
-      },
-    });
-  } catch (err) {
-    await reply(`❌ <b>Create node failed:</b> ${logApiError('nodes.create', err)}`);
-    return { success: false };
+  if (options.createNode) {
+    try {
+      await remnawave.nodes.create({
+        name: config.node.name,
+        address: config.node.address,
+        port: config.node.port,
+        countryCode: config.node.countryCode,
+        isTrafficTrackingActive: false,
+        configProfile: {
+          activeConfigProfileUuid: profile.uuid,
+          activeInbounds: inboundUuids,
+        },
+      });
+    } catch (err) {
+      await reply(`❌ <b>Create node failed:</b> ${logApiError('nodes.create', err)}`);
+      return { success: false };
+    }
   }
 
   // try {
@@ -585,7 +683,9 @@ async function runPanelSetup(
         }
       }
     } catch (err) {
-      await reply(`⚠️ <b>Failed to ensure virtual host:</b> ${logApiError('ensureVirtualHost', err)}`);
+      await reply(
+        `⚠️ <b>Failed to ensure virtual host:</b> ${logApiError('ensureVirtualHost', err)}`,
+      );
     }
   }
 
@@ -607,6 +707,7 @@ async function runPanelSetup(
             configProfileInboundUuid: inboundUuid,
           },
           sni: host.address,
+          fingerprint: 'firefox',
           tags: [`${countryCode}_${config.node.type}`],
           isHidden: true,
           overrideSniFromAddress: true,
@@ -622,6 +723,35 @@ async function runPanelSetup(
 
   await reply(`✅ <b>Profile configured!</b>\n\n` + `Profile: <code>${profile.name}</code>`);
   return { success: true };
+}
+
+async function handleRemnaConfirm(config: PanelSetupConfig, ctx: Context): Promise<void> {
+  const reply: Reply = async (msg) => {
+    await ctx.reply(msg, { parse_mode: 'HTML' });
+  };
+
+  const remnawave = createRemnawaveClient({
+    baseUrl: config.panel.url,
+    apiToken: config.panel.apiToken,
+  });
+
+  await reply('⚙️ <b>Configuring Remnawave panel…</b>');
+  const result = await runPanelSetup(remnawave, config, reply, { createNode: false });
+
+  if (result.success) {
+    await reply(
+      '✅ <b>Panel setup complete.</b>\n\n' +
+        '<i>No node was created and no server work was performed — use /full to create the node ' +
+        'and install it on a server.</i>',
+    );
+    return;
+  }
+
+  const retryKeyboard = new InlineKeyboard().text('🔁 Retry', 'wz:retry');
+  await ctx.reply('❌ <b>Panel configuration failed.</b>', {
+    parse_mode: 'HTML',
+    reply_markup: retryKeyboard,
+  });
 }
 
 async function handleConfirm(userId: number, config: SetupConfig, ctx: Context): Promise<void> {
@@ -800,13 +930,24 @@ async function handleConfirm(userId: number, config: SetupConfig, ctx: Context):
 
 async function handleRetry(userId: number, ctx: Context): Promise<void> {
   const config = getConfirmedConfig(userId);
-  if (!config) {
-    await ctx.reply('❌ No confirmed setup to retry. Use /setup to start again.');
+  if (config) {
+    await handleConfirm(userId, config, ctx);
     return;
   }
-  await handleConfirm(userId, config, ctx);
+
+  const panelConfig = getConfirmedPanelConfig(userId);
+  if (panelConfig) {
+    await handleRemnaConfirm(panelConfig, ctx);
+    return;
+  }
+
+  await ctx.reply('❌ No confirmed setup to retry. Use /full or /remna to start again.');
 }
 
 export async function enterWizard(ctx: Context): Promise<void> {
   await sendSshHostPrompt(ctx);
+}
+
+export async function enterRemnaWizard(ctx: Context): Promise<void> {
+  await sendNodeAddressPrompt(ctx);
 }

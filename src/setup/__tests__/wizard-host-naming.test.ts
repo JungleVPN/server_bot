@@ -60,6 +60,7 @@ function makeSession(
   overrides: { step?: WizardSession['step']; config?: Partial<WizardConfig> } = {},
 ) {
   return {
+    mode: 'full',
     step: overrides.step ?? 'host_more',
     config: {
       ssh: { host: '1.2.3.4', port: 22, username: 'root', password: 's3cr3t' },

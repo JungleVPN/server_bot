@@ -1,14 +1,17 @@
 import type {
   ConfirmPhase,
   ConfirmProgress,
+  PanelSetupConfig,
   SetupConfig,
   WizardConfig,
+  WizardMode,
   WizardSession,
   WizardStep,
 } from './types.js';
 
 const activeSessions = new Map<number, WizardSession>();
 const confirmedConfigs = new Map<number, SetupConfig>();
+const confirmedPanelConfigs = new Map<number, PanelSetupConfig>();
 const confirmProgress = new Map<number, ConfirmProgress>();
 const jungleSetupHosts = new Set<string>();
 
@@ -16,9 +19,10 @@ export function getSession(userId: number): WizardSession | undefined {
   return activeSessions.get(userId);
 }
 
-export function startSession(userId: number): WizardSession {
+export function startSession(userId: number, mode: WizardMode = 'full'): WizardSession {
   const session: WizardSession = {
-    step: 'ssh_host',
+    mode,
+    step: mode === 'remna' ? 'node_address' : 'ssh_host',
     config: { hosts: [], squads: [] },
   };
   activeSessions.set(userId, session);
@@ -38,6 +42,14 @@ export function patchConfig(userId: number, patch: Partial<WizardConfig>): void 
 
 export function clearSession(userId: number): void {
   activeSessions.delete(userId);
+}
+
+export function saveConfirmedPanelConfig(userId: number, config: PanelSetupConfig): void {
+  confirmedPanelConfigs.set(userId, config);
+}
+
+export function getConfirmedPanelConfig(userId: number): PanelSetupConfig | undefined {
+  return confirmedPanelConfigs.get(userId);
 }
 
 export function saveConfirmedConfig(userId: number, config: SetupConfig): void {
@@ -108,5 +120,35 @@ export function buildFinalConfig(session: WizardSession): SetupConfig | null {
     serviceUser: serviceUser.create
       ? { create: true, username: serviceUser.username }
       : { create: false },
+  };
+}
+
+export function buildPanelConfig(session: WizardSession): PanelSetupConfig | null {
+  const { panel, node, configProfile, hosts } = session.config;
+
+  if (
+    !panel?.url ||
+    !panel.apiToken ||
+    !node?.name ||
+    !node.address ||
+    node.port == null ||
+    !node.countryCode ||
+    !node.type ||
+    !configProfile?.name
+  ) {
+    return null;
+  }
+
+  return {
+    panel: { url: panel.url, apiToken: panel.apiToken },
+    node: {
+      name: node.name,
+      address: node.address,
+      port: node.port,
+      countryCode: node.countryCode,
+      type: node.type,
+    },
+    configProfile: { name: configProfile.name },
+    hosts,
   };
 }

@@ -38,12 +38,15 @@ export type ServiceUserConfig = {
   username?: string;
 };
 
-export type SetupConfig = {
-  ssh: SshConfig;
+export type PanelSetupConfig = {
   panel: PanelConfig;
   node: NodeConfig;
   configProfile: ConfigProfileConfig;
   hosts: HostConfig[];
+};
+
+export type SetupConfig = PanelSetupConfig & {
+  ssh: SshConfig;
   squads: SquadConfig[];
   serviceUser: ServiceUserConfig;
 };
@@ -72,7 +75,10 @@ export type WizardConfig = {
   serviceUser?: Partial<ServiceUserConfig>;
 };
 
+export type WizardMode = 'full' | 'remna';
+
 export type WizardSession = {
+  mode: WizardMode;
   step: WizardStep;
   config: WizardConfig;
 };
