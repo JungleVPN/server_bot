@@ -3,6 +3,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHostsApi } from '../hosts.js';
 import type { HttpClient } from '../http.js';
 
+function makeVirtualHostRaw(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...makeHostRaw(),
+    remark: '🇺🇸 United States',
+    tags: ['US_VIRT'],
+    ...overrides,
+  };
+}
+
 function makeHttpClient(overrides: Partial<HttpClient> = {}): HttpClient {
   return {
     get: vi.fn(),
@@ -69,6 +78,19 @@ function makeCreateRequest(): CreateHostCommand.RequestBody {
     isHidden: true,
     overrideSniFromAddress: true,
     isDisabled: false,
+    xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440003',
+  };
+}
+
+function makeEnsureVirtualHostParams() {
+  return {
+    countryCode: 'us',
+    remark: '🇺🇸 United States',
+    address: 'virt.host.com',
+    inbound: {
+      configProfileUuid: '550e8400-e29b-41d4-a716-446655440001',
+      configProfileInboundUuid: '550e8400-e29b-41d4-a716-446655440002',
+    },
     xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440003',
   };
 }
@@ -141,6 +163,60 @@ describe('createHostsApi', () => {
       const api = createHostsApi(http);
 
       await expect(api.list()).rejects.toThrow('API error');
+    });
+  });
+
+  describe('ensureVirtualHost', () => {
+    it('returns the existing host when one is already tagged for the country', async () => {
+      const existing = makeVirtualHostRaw();
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [existing] }),
+        post: vi.fn(),
+      });
+      const api = createHostsApi(http);
+
+      const result = await api.ensureVirtualHost(makeEnsureVirtualHostParams());
+
+      expect(result.uuid).toBe(existing.uuid);
+      expect(http.post).not.toHaveBeenCalled();
+    });
+
+    it('creates a visible host tagged for the country when none exists', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [] }),
+        post: vi.fn().mockResolvedValue({ response: makeVirtualHostRaw() }),
+      });
+      const api = createHostsApi(http);
+
+      await api.ensureVirtualHost(makeEnsureVirtualHostParams());
+
+      expect(http.post).toHaveBeenCalledWith(
+        CreateHostCommand.url,
+        expect.objectContaining({
+          remark: '🇺🇸 United States',
+          address: 'virt.host.com',
+          port: 443,
+          inbound: makeEnsureVirtualHostParams().inbound,
+          fingerprint: 'firefox',
+          overrideSniFromAddress: true,
+          isHidden: false,
+          isDisabled: false,
+          tags: ['US_VIRT'],
+          xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440003',
+        }),
+      );
+    });
+
+    it('matches existing hosts by country tag case-insensitively', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [makeVirtualHostRaw({ tags: ['us_virt'] })] }),
+        post: vi.fn(),
+      });
+      const api = createHostsApi(http);
+
+      await api.ensureVirtualHost(makeEnsureVirtualHostParams());
+
+      expect(http.post).not.toHaveBeenCalled();
     });
   });
 });

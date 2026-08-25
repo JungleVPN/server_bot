@@ -4,6 +4,7 @@ import { ensureDnsRecord } from '../cloudflare/dns.js';
 import { config as botConfig } from '../config.js';
 import { installRemnawaveNode } from '../node-install/install.js';
 import { createRemnawaveClient } from '../remnawave/client.js';
+import { getCountryLabel } from '../remnawave/country.js';
 import { RemnawaveApiError } from '../remnawave/errors.js';
 import { installSelfsteal } from '../selfsteal-install/install.js';
 import { runJungleSetup } from '../server-scripts/jungle-setup.js';
@@ -470,10 +471,11 @@ async function runPanelSetup(
     return { success: false };
   }
 
+  let virtualProfile: Awaited<
+    ReturnType<typeof remnawave.configProfiles.ensureVirtualProfile>
+  > | null = null;
   try {
-    const virtualProfile = await remnawave.configProfiles.ensureVirtualProfile(
-      config.node.countryCode,
-    );
+    virtualProfile = await remnawave.configProfiles.ensureVirtualProfile(config.node.countryCode);
     await reply(`✅ <b>Virtual profile ready:</b> <code>${virtualProfile.name}</code>`);
   } catch (err) {
     await reply(
@@ -544,6 +546,46 @@ async function runPanelSetup(
         `⚠️ <b>Failed to create Xray JSON Template "${templateName}":</b> ${logApiError('subscriptionTemplates', err)} — hosts will be created without it.`,
       );
       templateUuid = null;
+    }
+  }
+
+  if (virtualProfile) {
+    try {
+      const virtualInboundUuids = await remnawave.configProfiles.getInboundUuids(
+        virtualProfile.uuid,
+      );
+      const virtualInboundUuid = virtualInboundUuids[0];
+      if (!virtualInboundUuid) {
+        await reply(
+          `⚠️ <b>No inbounds found for virtual profile "${virtualProfile.name}" — skipping virtual host.</b>`,
+        );
+      } else {
+        const virtualHost = await remnawave.hosts.ensureVirtualHost({
+          countryCode,
+          remark: getCountryLabel(countryCode),
+          address: 'virt.host.com',
+          inbound: {
+            configProfileUuid: virtualProfile.uuid,
+            configProfileInboundUuid: virtualInboundUuid,
+          },
+          xrayJsonTemplateUuid: templateUuid,
+        });
+        await reply(`✅ <b>Virtual host ready:</b> <code>${virtualHost.remark}</code>`);
+
+        if (adminSquadUuid) {
+          try {
+            const existingUuids = await remnawave.internalSquads.getInboundUuids(adminSquadUuid);
+            const merged = [...new Set([...existingUuids, virtualInboundUuid])];
+            await remnawave.internalSquads.updateInbounds(adminSquadUuid, merged);
+          } catch (err) {
+            await reply(
+              `⚠️ <b>Failed to add virtual host to admin squad:</b> ${logApiError('internalSquads', err)}`,
+            );
+          }
+        }
+      }
+    } catch (err) {
+      await reply(`⚠️ <b>Failed to ensure virtual host:</b> ${logApiError('ensureVirtualHost', err)}`);
     }
   }
 
