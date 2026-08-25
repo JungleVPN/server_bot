@@ -4,7 +4,7 @@ import { clearSession, getSession, startSession } from '../setup/state.js';
 import { enterWizard } from '../setup/wizard.js';
 
 export function registerSetupCommand(bot: Bot<Context>): void {
-  bot.command('setup', async (ctx) => {
+  bot.command('full', async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
 
@@ -46,7 +46,7 @@ export function registerSetupCommand(bot: Bot<Context>): void {
 
     if (getSession(userId)) {
       clearSession(userId);
-      await ctx.reply('❌ Setup cancelled. Send /setup to start again.');
+      await ctx.reply('❌ Setup cancelled. Send /full to start again.');
     } else {
       await ctx.reply('No active setup session.');
     }

@@ -7,8 +7,9 @@ export function registerHelpCommand(bot: Bot<Context>): void {
         '/start  — Welcome message\n' +
         '/help   — Show this help\n' +
         '/status — Bot status\n' +
-        '/setup  — Start the server setup wizard\n' +
-        '/cancel — Cancel the active setup\n' +
+        '/full   — Run the full server setup wizard\n' +
+        '/remna  — Remnawave-only setup (coming soon)\n' +
+        '/cancel — Cancel the running command\n' +
         '/config — View and update bot configuration',
     );
   });
