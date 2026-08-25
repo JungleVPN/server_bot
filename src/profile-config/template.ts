@@ -131,3 +131,67 @@ export const getTemplate = (config: {
     stats: {},
   };
 };
+
+export const getVirtualTemplate = (config: {
+  // country code, e.g. "DE"
+  countryCode: string;
+  // 3 generated shortIds
+  shortIds: string[];
+  // generated
+  privateKey: string;
+}) => {
+  const tag = `${config.countryCode}_VIRT`;
+
+  return {
+    log: {
+      loglevel: 'error',
+    },
+    dns: {
+      servers: [
+        'https://1.1.1.1/dns-query',
+        'https://8.8.8.8/dns-query',
+        '1.1.1.1',
+        '8.8.8.8',
+      ],
+      queryStrategy: 'UseIPv4',
+    },
+    inbounds: [
+      {
+        tag,
+        port: 443,
+        listen: '0.0.0.0',
+        protocol: 'vless',
+        settings: {
+          clients: [],
+          decryption: 'none',
+        },
+        sniffing: {
+          enabled: true,
+          destOverride: ['http', 'tls', 'quic'],
+        },
+        streamSettings: {
+          network: 'raw',
+          security: 'reality',
+          realitySettings: {
+            show: false,
+            target: '127.0.0.1:443',
+            spiderX: '/',
+            shortIds: config.shortIds,
+            privateKey: config.privateKey,
+            serverNames: ['virt.host.com'],
+          },
+        },
+      },
+    ],
+    outbounds: [
+      {
+        tag: 'DIRECT',
+        protocol: 'freedom',
+      },
+      {
+        tag: 'BLOCK',
+        protocol: 'blackhole',
+      },
+    ],
+  };
+};

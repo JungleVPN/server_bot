@@ -5,7 +5,7 @@ import {
   GetConfigProfilesCommand,
   GetInboundsByProfileUuidCommand,
 } from '@remnawave/backend-contract';
-import { getTemplate } from '../profile-config/template.js';
+import { getTemplate, getVirtualTemplate } from '../profile-config/template.js';
 import type { HttpClient } from './http.js';
 
 type CreateFromTemplateParams = {
@@ -13,6 +13,8 @@ type CreateFromTemplateParams = {
   nodeAddress: string;
   serverNames: string[];
 };
+
+type VirtualProfileResult = { uuid: string; name: string };
 
 export type ConfigProfilesApi = {
   create(
@@ -23,6 +25,7 @@ export type ConfigProfilesApi = {
   ): Promise<CreateConfigProfileCommand.Response['response']>;
   listAll(): Promise<GetConfigProfilesCommand.Response['response']['configProfiles']>;
   getInboundUuids(profileUuid: string): Promise<string[]>;
+  ensureVirtualProfile(countryCode: string): Promise<VirtualProfileResult>;
 };
 
 function generateShortIds(count: number): string[] {
@@ -62,6 +65,24 @@ export function createConfigProfilesApi(http: HttpClient): ConfigProfilesApi {
       const data = await http.get(GetInboundsByProfileUuidCommand.url(profileUuid));
       const { inbounds } = GetInboundsByProfileUuidCommand.ResponseSchema.parse(data).response;
       return inbounds.map((inbound) => inbound.uuid);
+    },
+
+    ensureVirtualProfile: async (countryCode) => {
+      const name = `${countryCode}_VIRT`;
+
+      const listData = await http.get(GetConfigProfilesCommand.url);
+      const { configProfiles } = GetConfigProfilesCommand.ResponseSchema.parse(listData).response;
+      const existing = configProfiles.find((p) => p.name.toUpperCase() === name.toUpperCase());
+      if (existing) return existing;
+
+      const config = getVirtualTemplate({
+        countryCode,
+        shortIds: generateShortIds(3),
+        privateKey: randomBytes(32).toString('hex'),
+      });
+
+      const data = await http.post(CreateConfigProfileCommand.url, { name, config });
+      return CreateConfigProfileCommand.ResponseSchema.parse(data).response;
     },
   };
 }

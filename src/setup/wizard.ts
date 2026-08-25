@@ -470,6 +470,17 @@ async function runPanelSetup(
     return { success: false };
   }
 
+  try {
+    const virtualProfile = await remnawave.configProfiles.ensureVirtualProfile(
+      config.node.countryCode,
+    );
+    await reply(`✅ <b>Virtual profile ready:</b> <code>${virtualProfile.name}</code>`);
+  } catch (err) {
+    await reply(
+      `⚠️ <b>Failed to ensure virtual profile:</b> ${logApiError('ensureVirtualProfile', err)}`,
+    );
+  }
+
   let inboundUuids: string[];
   try {
     inboundUuids = await remnawave.configProfiles.getInboundUuids(profile.uuid);
