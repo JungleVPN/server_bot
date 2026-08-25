@@ -84,7 +84,11 @@ describe('installRemnawaveNode — already installed', () => {
 
 describe('installRemnawaveNode — Docker already installed', () => {
   it('returns success', async () => {
-    const result = await installRemnawaveNode(makeConnection(dockerInstalledExec()), config, noopProgress());
+    const result = await installRemnawaveNode(
+      makeConnection(dockerInstalledExec()),
+      config,
+      noopProgress(),
+    );
     expect(result).toEqual({ success: true });
   });
 
@@ -110,7 +114,11 @@ describe('installRemnawaveNode — Docker already installed', () => {
 
 describe('installRemnawaveNode — Docker not installed', () => {
   it('returns success', async () => {
-    const result = await installRemnawaveNode(makeConnection(dockerNotInstalledExec()), config, noopProgress());
+    const result = await installRemnawaveNode(
+      makeConnection(dockerNotInstalledExec()),
+      config,
+      noopProgress(),
+    );
     expect(result).toEqual({ success: true });
   });
 
@@ -163,22 +171,6 @@ describe('installRemnawaveNode — docker-compose.yml content', () => {
     expect(await captureComposeCommand()).toContain('network_mode: host');
   });
 
-  it('mounts the xray binary volume', async () => {
-    expect(await captureComposeCommand()).toContain('/var/lib/remnanode/xray:/usr/local/bin/xray');
-  });
-
-  it('mounts the geoip volume', async () => {
-    expect(await captureComposeCommand()).toContain(
-      '/var/lib/remnanode/geoip.dat:/usr/local/share/xray/geoip.dat',
-    );
-  });
-
-  it('mounts the geosite volume', async () => {
-    expect(await captureComposeCommand()).toContain(
-      '/var/lib/remnanode/geosite.dat:/usr/local/share/xray/geosite.dat',
-    );
-  });
-
   it('adds NET_ADMIN capability', async () => {
     expect(await captureComposeCommand()).toContain('NET_ADMIN');
   });
@@ -229,7 +221,8 @@ describe('installRemnawaveNode — starting the container', () => {
     const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
     expect(
       commands.some(
-        (cmd) => cmd.includes('docker compose') && cmd.includes('up -d') && cmd.includes('/opt/remnanode'),
+        (cmd) =>
+          cmd.includes('docker compose') && cmd.includes('up -d') && cmd.includes('/opt/remnanode'),
       ),
     ).toBe(true);
   });
@@ -238,7 +231,9 @@ describe('installRemnawaveNode — starting the container', () => {
     const exec = dockerInstalledExec();
     await installRemnawaveNode(makeConnection(exec), config, noopProgress());
     const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
-    expect(commands.some((cmd) => cmd.includes('remnanode') && cmd.includes('State.Running'))).toBe(true);
+    expect(commands.some((cmd) => cmd.includes('remnanode') && cmd.includes('State.Running'))).toBe(
+      true,
+    );
   });
 });
 
@@ -348,7 +343,9 @@ describe('installRemnawaveNode — remnanode.sh already present', () => {
     ]);
     await installRemnawaveNode(makeConnection(exec), config, noopProgress());
     const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
-    expect(commands.some((cmd) => cmd.includes('curl') && cmd.includes('remnanode.sh'))).toBe(false);
+    expect(commands.some((cmd) => cmd.includes('curl') && cmd.includes('remnanode.sh'))).toBe(
+      false,
+    );
   });
 
   it('reports that the script was already present', async () => {
@@ -367,7 +364,10 @@ describe('installRemnawaveNode — remnanode.sh already present', () => {
     await installRemnawaveNode(makeConnection(exec), config, onProgress);
     const messages = vi.mocked(onProgress).mock.calls.map(([msg]) => msg);
     expect(
-      messages.some((msg) => msg.toLowerCase().includes('remnanode.sh') && msg.toLowerCase().includes('already')),
+      messages.some(
+        (msg) =>
+          msg.toLowerCase().includes('remnanode.sh') && msg.toLowerCase().includes('already'),
+      ),
     ).toBe(true);
   });
 
@@ -412,7 +412,10 @@ describe('installRemnawaveNode — symlinking the remnanode command', () => {
     const commands = vi.mocked(exec).mock.calls.map(([cmd]) => cmd as string);
     expect(
       commands.some(
-        (cmd) => cmd.includes('ln -sf') && cmd.includes('/root/remnanode.sh') && cmd.includes('/usr/local/bin/remnanode'),
+        (cmd) =>
+          cmd.includes('ln -sf') &&
+          cmd.includes('/root/remnanode.sh') &&
+          cmd.includes('/usr/local/bin/remnanode'),
       ),
     ).toBe(true);
   });

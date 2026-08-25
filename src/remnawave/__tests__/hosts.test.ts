@@ -1,4 +1,4 @@
-import { CreateHostCommand, GetAllHostsCommand } from '@remnawave/backend-contract';
+import { CreateHostCommand, GetHostsCommand } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
 import { createHostsApi } from '../hosts.js';
 import type { HttpClient } from '../http.js';
@@ -51,10 +51,11 @@ function makeHostRaw(): Record<string, unknown> {
     xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440003',
     excludedInternalSquads: [],
     excludeFromSubscriptionTypes: [],
+    mapper: {},
   };
 }
 
-function makeCreateRequest(): CreateHostCommand.Request {
+function makeCreateRequest(): CreateHostCommand.RequestBody {
   return {
     remark: 'NL Host',
     address: 'example.com',
@@ -118,7 +119,7 @@ describe('createHostsApi', () => {
 
       await api.list();
 
-      expect(http.get).toHaveBeenCalledWith(GetAllHostsCommand.url);
+      expect(http.get).toHaveBeenCalledWith(GetHostsCommand.url);
     });
 
     it('returns the parsed list of hosts', async () => {

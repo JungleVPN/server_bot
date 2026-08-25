@@ -18,7 +18,7 @@ type VirtualProfileResult = { uuid: string; name: string };
 
 export type ConfigProfilesApi = {
   create(
-    request: CreateConfigProfileCommand.Request,
+    request: CreateConfigProfileCommand.RequestBody,
   ): Promise<CreateConfigProfileCommand.Response['response']>;
   createFromTemplate(
     params: CreateFromTemplateParams,

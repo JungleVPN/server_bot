@@ -1,5 +1,5 @@
 import {
-  GetInternalSquadByUuidCommand,
+  GetInternalSquadCommand,
   UpdateInternalSquadCommand,
 } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
@@ -30,6 +30,7 @@ function makeInboundRaw(uuid: string): Record<string, unknown> {
     network: 'tcp',
     security: 'reality',
     port: 443,
+    rawInbound: null,
   };
 }
 
@@ -61,7 +62,7 @@ describe('createInternalSquadsApi', () => {
 
       await api.getInboundUuids(SQUAD_UUID);
 
-      expect(http.get).toHaveBeenCalledWith(GetInternalSquadByUuidCommand.url(SQUAD_UUID));
+      expect(http.get).toHaveBeenCalledWith(GetInternalSquadCommand.url(SQUAD_UUID));
     });
 
     it('returns the UUIDs of the current inbounds', async () => {

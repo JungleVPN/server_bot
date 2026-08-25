@@ -269,7 +269,7 @@ describe('createConfigProfilesApi', () => {
     });
 
     it('returns an array of inbound UUIDs', async () => {
-      const ids = ['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'];
+      const ids = ['550e8400-e29b-41d4-a716-446655440011', '550e8400-e29b-41d4-a716-446655440012'];
       const http = makeHttpClient({
         get: vi.fn().mockResolvedValue(makeInboundsRaw(ids)),
       });

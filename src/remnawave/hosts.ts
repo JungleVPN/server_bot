@@ -1,9 +1,11 @@
-import { CreateHostCommand, GetAllHostsCommand } from '@remnawave/backend-contract';
+import { CreateHostCommand, GetHostsCommand } from '@remnawave/backend-contract';
 import type { HttpClient } from './http.js';
 
 export type HostsApi = {
-  create(request: CreateHostCommand.Request): Promise<CreateHostCommand.Response['response']>;
-  list(): Promise<GetAllHostsCommand.Response['response']>;
+  create(
+    request: CreateHostCommand.RequestBody,
+  ): Promise<CreateHostCommand.Response['response']>;
+  list(): Promise<GetHostsCommand.Response['response']>;
 };
 
 export function createHostsApi(http: HttpClient): HostsApi {
@@ -13,8 +15,8 @@ export function createHostsApi(http: HttpClient): HostsApi {
       return CreateHostCommand.ResponseSchema.parse(data).response;
     },
     list: async () => {
-      const data = await http.get(GetAllHostsCommand.url);
-      return GetAllHostsCommand.ResponseSchema.parse(data).response;
+      const data = await http.get(GetHostsCommand.url);
+      return GetHostsCommand.ResponseSchema.parse(data).response;
     },
   };
 }

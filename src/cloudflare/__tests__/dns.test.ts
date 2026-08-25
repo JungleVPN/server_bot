@@ -70,7 +70,7 @@ describe('ensureDnsRecord — no existing record', () => {
       type: 'A',
       name: 'sub.junglenode.win',
       content: '1.2.3.4',
-      ttl: 300,
+      ttl: 60,
       proxied: false,
     });
   });

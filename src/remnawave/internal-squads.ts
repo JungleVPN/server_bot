@@ -1,5 +1,5 @@
 import {
-  GetInternalSquadByUuidCommand,
+  GetInternalSquadCommand,
   UpdateInternalSquadCommand,
 } from '@remnawave/backend-contract';
 import type { HttpClient } from './http.js';
@@ -12,9 +12,9 @@ export type InternalSquadsApi = {
 export function createInternalSquadsApi(http: HttpClient): InternalSquadsApi {
   return {
     getInboundUuids: async (squadUuid) => {
-      const data = await http.get(GetInternalSquadByUuidCommand.url(squadUuid));
-      const { inbounds } = GetInternalSquadByUuidCommand.ResponseSchema.parse(data).response;
-      return inbounds.map((inbound) => inbound.uuid);
+      const data = await http.get(GetInternalSquadCommand.url(squadUuid));
+      const { inbounds } = GetInternalSquadCommand.ResponseSchema.parse(data).response;
+      return inbounds.map((inbound: { uuid: string }) => inbound.uuid);
     },
 
     updateInbounds: async (squadUuid, inboundUuids) => {

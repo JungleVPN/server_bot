@@ -1,4 +1,4 @@
-import { GetPubKeyCommand } from '@remnawave/backend-contract';
+import { GetNodeSecretKeyCommand } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
 import type { HttpClient } from '../http.js';
 import { createKeygenApi } from '../keygen.js';
@@ -18,19 +18,19 @@ describe('createKeygenApi', () => {
   describe('getPubKey', () => {
     it('sends GET to the keygen endpoint', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue({ response: { pubKey: 'some-key' } }),
+        get: vi.fn().mockResolvedValue({ response: { secretKey: 'some-key' } }),
       });
       const api = createKeygenApi(http);
 
       await api.getPubKey();
 
-      expect(http.get).toHaveBeenCalledWith(GetPubKeyCommand.url);
+      expect(http.get).toHaveBeenCalledWith(GetNodeSecretKeyCommand.url);
     });
 
     it('returns the pubKey from the response', async () => {
       const pubKey = 'xray-node-secret-key-abc123';
       const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue({ response: { pubKey } }),
+        get: vi.fn().mockResolvedValue({ response: { secretKey: pubKey } }),
       });
       const api = createKeygenApi(http);
 

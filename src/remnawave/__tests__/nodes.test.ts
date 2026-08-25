@@ -1,7 +1,7 @@
 import {
   CreateNodeCommand,
   EnableNodeCommand,
-  GetAllNodesCommand,
+  GetNodesCommand,
   RestartNodeCommand,
   UpdateNodeCommand,
 } from '@remnawave/backend-contract';
@@ -23,6 +23,7 @@ function makeHttpClient(overrides: Partial<HttpClient> = {}): HttpClient {
 function makeNodeRaw(): Record<string, unknown> {
   return {
     uuid: '550e8400-e29b-41d4-a716-446655440000',
+    id: 1,
     name: 'test-node',
     address: '1.2.3.4',
     port: null,
@@ -42,6 +43,8 @@ function makeNodeRaw(): Record<string, unknown> {
     consumptionMultiplier: 1,
     nodeConsumptionMultiplier: 1,
     tags: [],
+    integrationUuids: [],
+    ips: [],
     createdAt: '2024-01-01T00:00:00.000Z',
     updatedAt: '2024-01-01T00:00:00.000Z',
     configProfile: { activeConfigProfileUuid: null, activeInbounds: [] },
@@ -56,7 +59,7 @@ function makeNodeRaw(): Record<string, unknown> {
   };
 }
 
-function makeCreateRequest(): CreateNodeCommand.Request {
+function makeCreateRequest(): CreateNodeCommand.RequestBody {
   return {
     name: 'test-node',
     address: '1.2.3.4',
@@ -144,7 +147,7 @@ describe('createNodesApi', () => {
 
   describe('update', () => {
     it('sends PATCH to the nodes endpoint with the full request', async () => {
-      const request: UpdateNodeCommand.Request = {
+      const request: UpdateNodeCommand.RequestBody = {
         uuid: '550e8400-e29b-41d4-a716-446655440000',
         name: 'updated-node',
       };
@@ -159,7 +162,7 @@ describe('createNodesApi', () => {
     });
 
     it('returns the parsed updated node', async () => {
-      const request: UpdateNodeCommand.Request = {
+      const request: UpdateNodeCommand.RequestBody = {
         uuid: '550e8400-e29b-41d4-a716-446655440000',
         name: 'updated-node',
       };
@@ -192,7 +195,7 @@ describe('createNodesApi', () => {
 
       await api.list();
 
-      expect(http.get).toHaveBeenCalledWith(GetAllNodesCommand.url);
+      expect(http.get).toHaveBeenCalledWith(GetNodesCommand.url);
     });
 
     it('returns the parsed list of nodes', async () => {
@@ -222,24 +225,13 @@ describe('createNodesApi', () => {
 
     it('sends POST to the restart action endpoint', async () => {
       const http = makeHttpClient({
-        post: vi.fn().mockResolvedValue({ response: { eventSent: true } }),
+        post: vi.fn().mockResolvedValue(undefined),
       });
       const api = createNodesApi(http);
 
       await api.restart(uuid);
 
       expect(http.post).toHaveBeenCalledWith(RestartNodeCommand.url(uuid));
-    });
-
-    it('returns the parsed restart response', async () => {
-      const http = makeHttpClient({
-        post: vi.fn().mockResolvedValue({ response: { eventSent: true } }),
-      });
-      const api = createNodesApi(http);
-
-      const result = await api.restart(uuid);
-
-      expect(result.eventSent).toBe(true);
     });
 
     it('propagates http errors', async () => {
