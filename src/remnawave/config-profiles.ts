@@ -40,6 +40,13 @@ export function createConfigProfilesApi(http: HttpClient): ConfigProfilesApi {
     },
 
     createFromTemplate: async ({ profileName, nodeAddress, serverNames }) => {
+      const listData = await http.get(GetConfigProfilesCommand.url);
+      const { configProfiles } = GetConfigProfilesCommand.ResponseSchema.parse(listData).response;
+      const existing = configProfiles.find(
+        (p) => p.name.toUpperCase() === profileName.toUpperCase(),
+      );
+      if (existing) return existing;
+
       const keysData = await http.get(GenerateX25519Command.url);
       const { keypairs } = GenerateX25519Command.ResponseSchema.parse(keysData).response;
       const { privateKey } = keypairs[0];

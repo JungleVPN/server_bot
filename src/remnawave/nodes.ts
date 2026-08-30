@@ -11,6 +11,9 @@ export type NodesApi = {
   create(
     request: CreateNodeCommand.RequestBody,
   ): Promise<CreateNodeCommand.Response['response']>;
+  ensureNode(
+    request: CreateNodeCommand.RequestBody,
+  ): Promise<CreateNodeCommand.Response['response']>;
   list(): Promise<GetNodesCommand.Response['response']>;
   enable(uuid: string): Promise<EnableNodeCommand.Response['response']>;
   update(
@@ -24,6 +27,17 @@ export function createNodesApi(http: HttpClient): NodesApi {
     create: async (request) => {
       const data = await http.post(CreateNodeCommand.url, request);
       return CreateNodeCommand.ResponseSchema.parse(data).response;
+    },
+    ensureNode: async (request) => {
+      const data = await http.get(GetNodesCommand.url);
+      const nodes = GetNodesCommand.ResponseSchema.parse(data).response;
+      const existing = nodes.find(
+        (n) => n.address.toLowerCase() === request.address.toLowerCase(),
+      );
+      if (existing) return existing;
+
+      const created = await http.post(CreateNodeCommand.url, request);
+      return CreateNodeCommand.ResponseSchema.parse(created).response;
     },
     list: async () => {
       const data = await http.get(GetNodesCommand.url);

@@ -590,7 +590,7 @@ async function runPanelSetup(
 
   if (options.createNode) {
     try {
-      await remnawave.nodes.create({
+      await remnawave.nodes.ensureNode({
         name: config.node.name,
         address: config.node.address,
         port: config.node.port,

@@ -55,6 +55,7 @@ vi.mock('../../remnawave/client.js', () => ({
     keygen: { getPubKey: vi.fn().mockResolvedValue('test-pub-key') },
     nodes: {
       create: vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' }),
+      ensureNode: vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' }),
       restart: vi.fn().mockResolvedValue({ eventSent: true }),
     },
     configProfiles: {

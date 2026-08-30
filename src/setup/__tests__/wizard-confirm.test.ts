@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SetupConfig } from '../types.js';
 import { handleWizardCallback } from '../wizard.js';
 
-const mockNodesCreate = vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' });
+const mockEnsureNode = vi.fn().mockResolvedValue({ uuid: 'node-uuid', name: 'node-1' });
 
 const mockConnection = {
   exec: vi.fn(),
@@ -55,7 +55,7 @@ vi.mock('../../remnawave/client.js', () => ({
   createRemnawaveClient: vi.fn(() => ({
     keygen: { getPubKey: vi.fn().mockResolvedValue('test-pub-key') },
     nodes: {
-      create: mockNodesCreate,
+      ensureNode: mockEnsureNode,
       restart: vi.fn().mockResolvedValue({ eventSent: true }),
     },
     configProfiles: {
@@ -335,7 +335,7 @@ describe('wz:confirm — profile configuration', () => {
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
     const client = mockCreateRemnawaveClient.mock.results[0]?.value;
-    expect(client.nodes.create).toHaveBeenCalledWith(
+    expect(client.nodes.ensureNode).toHaveBeenCalledWith(
       expect.objectContaining({
         name: makeSetupConfig().node.name,
         address: makeSetupConfig().node.address,
@@ -741,7 +741,7 @@ describe('wz:confirm — full setup', () => {
 
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
-    expect(mockNodesCreate).toHaveBeenCalledWith(
+    expect(mockEnsureNode).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'node-1', address: '1.2.3.4', port: 2222 }),
     );
   });

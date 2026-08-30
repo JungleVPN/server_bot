@@ -109,6 +109,58 @@ describe('createNodesApi', () => {
     });
   });
 
+  describe('ensureNode', () => {
+    it('returns the existing node without creating when the address already exists', async () => {
+      const existing: Record<string, unknown> = { ...makeNodeRaw(), address: '1.2.3.4' };
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [existing] }),
+        post: vi.fn(),
+      });
+      const api = createNodesApi(http);
+
+      const result = await api.ensureNode(makeCreateRequest());
+
+      expect(http.post).not.toHaveBeenCalled();
+      expect(result.uuid).toBe(existing.uuid);
+    });
+
+    it('matches existing node address case-insensitively', async () => {
+      const existing: Record<string, unknown> = { ...makeNodeRaw(), address: '1.2.3.4' };
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [existing] }),
+        post: vi.fn(),
+      });
+      const api = createNodesApi(http);
+
+      const result = await api.ensureNode({ ...makeCreateRequest(), address: '1.2.3.4' });
+
+      expect(http.post).not.toHaveBeenCalled();
+      expect(result.uuid).toBe(existing.uuid);
+    });
+
+    it('creates the node when no node with that address exists', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [] }),
+        post: vi.fn().mockResolvedValue({ response: makeNodeRaw() }),
+      });
+      const api = createNodesApi(http);
+
+      const result = await api.ensureNode(makeCreateRequest());
+
+      expect(http.post).toHaveBeenCalledWith(CreateNodeCommand.url, makeCreateRequest());
+      expect(result.uuid).toBe(makeNodeRaw().uuid);
+    });
+
+    it('propagates http errors from list', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockRejectedValue(new Error('API error')),
+      });
+      const api = createNodesApi(http);
+
+      await expect(api.ensureNode(makeCreateRequest())).rejects.toThrow('API error');
+    });
+  });
+
   describe('enable', () => {
     it('sends POST to the enable action endpoint', async () => {
       const uuid = '550e8400-e29b-41d4-a716-446655440000';

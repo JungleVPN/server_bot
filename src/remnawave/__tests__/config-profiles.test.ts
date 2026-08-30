@@ -92,7 +92,11 @@ describe('createConfigProfilesApi', () => {
 
     function makeHttp() {
       return makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeKeypairsRaw()),
+        get: vi.fn().mockImplementation((url: string) =>
+          url === GetConfigProfilesCommand.url
+            ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+            : Promise.resolve(makeKeypairsRaw()),
+        ),
         post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
       });
     }
@@ -166,6 +170,38 @@ describe('createConfigProfilesApi', () => {
       expect(result.uuid).toBe('550e8400-e29b-41d4-a716-446655440001');
     });
 
+    it('returns the existing profile without creating when the name already exists', async () => {
+      const existing = makeProfileRaw();
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({
+          response: { total: 1, configProfiles: [existing] },
+        }),
+        post: vi.fn(),
+      });
+      const api = createConfigProfilesApi(http);
+
+      const result = await api.createFromTemplate(templateInput);
+
+      expect(http.post).not.toHaveBeenCalled();
+      expect(result.uuid).toBe(existing.uuid);
+    });
+
+    it('matches existing profile name case-insensitively', async () => {
+      const existing: Record<string, unknown> = { ...makeProfileRaw(), name: 'MY-PROFILE' };
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({
+          response: { total: 1, configProfiles: [existing] },
+        }),
+        post: vi.fn(),
+      });
+      const api = createConfigProfilesApi(http);
+
+      const result = await api.createFromTemplate(templateInput);
+
+      expect(http.post).not.toHaveBeenCalled();
+      expect(result.uuid).toBe(existing.uuid);
+    });
+
     it('propagates errors from X25519 fetch', async () => {
       const http = makeHttpClient({
         get: vi.fn().mockRejectedValue(new Error('Keygen unavailable')),
@@ -178,7 +214,11 @@ describe('createConfigProfilesApi', () => {
 
     it('propagates errors from profile creation', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue(makeKeypairsRaw()),
+        get: vi.fn().mockImplementation((url: string) =>
+          url === GetConfigProfilesCommand.url
+            ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+            : Promise.resolve(makeKeypairsRaw()),
+        ),
         post: vi.fn().mockRejectedValue(new Error('Create failed')),
       });
       const api = createConfigProfilesApi(http);

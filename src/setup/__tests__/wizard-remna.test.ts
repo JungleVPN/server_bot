@@ -48,14 +48,14 @@ vi.mock('../../config.js', () => ({
 }));
 
 const mockCreateFromTemplate = vi.fn();
-const mockNodesCreate = vi.fn();
+const mockEnsureNode = vi.fn();
 
 vi.mock('../../remnawave/client.js', () => ({
   createRemnawaveClient: vi.fn(() => ({
     keygen: { getPubKey: vi.fn().mockResolvedValue('pub-key') },
     nodes: {
       list: vi.fn().mockResolvedValue([]),
-      create: mockNodesCreate,
+      ensureNode: mockEnsureNode,
     },
     configProfiles: {
       listAll: vi.fn().mockResolvedValue([]),
@@ -132,7 +132,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   botConfigValue.panel.apiToken = 'tok';
   mockCreateFromTemplate.mockResolvedValue({ uuid: 'profile-uuid', name: 'DE_PRIMARY' });
-  mockNodesCreate.mockResolvedValue({ uuid: 'node-uuid' });
+  mockEnsureNode.mockResolvedValue({ uuid: 'node-uuid' });
   mockBuildPanelConfig.mockReturnValue(makePanelConfig());
 });
 
@@ -226,7 +226,7 @@ describe('remna wizard — confirm', () => {
 
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
-    expect(mockNodesCreate).not.toHaveBeenCalled();
+    expect(mockEnsureNode).not.toHaveBeenCalled();
   });
 
   it('saves the confirmed panel config so it can be retried', async () => {
