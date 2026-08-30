@@ -7,7 +7,7 @@ function makeVirtualHostRaw(overrides: Record<string, unknown> = {}): Record<str
   return {
     ...makeHostRaw(),
     remark: '🇺🇸 United States',
-    tags: ['US_VIRT'],
+    tags: ['US'],
     ...overrides,
   };
 }
@@ -201,7 +201,7 @@ describe('createHostsApi', () => {
           overrideSniFromAddress: true,
           isHidden: false,
           isDisabled: false,
-          tags: ['US_VIRT'],
+          tags: ['US'],
           xrayJsonTemplateUuid: '550e8400-e29b-41d4-a716-446655440003',
         }),
       );
@@ -209,7 +209,7 @@ describe('createHostsApi', () => {
 
     it('matches existing hosts by country tag case-insensitively', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockResolvedValue({ response: [makeVirtualHostRaw({ tags: ['us_virt'] })] }),
+        get: vi.fn().mockResolvedValue({ response: [makeVirtualHostRaw({ tags: ['us'] })] }),
         post: vi.fn(),
       });
       const api = createHostsApi(http);

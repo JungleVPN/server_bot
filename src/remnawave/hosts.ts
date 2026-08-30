@@ -22,10 +22,6 @@ export type HostsApi = {
   ): Promise<CreateHostCommand.Response['response']>;
 };
 
-function virtualHostTag(countryCode: string): string {
-  return `${countryCode.toUpperCase()}_VIRT`;
-}
-
 export function createHostsApi(http: HttpClient): HostsApi {
   const create = async (request: CreateHostCommand.RequestBody) => {
     const data = await http.post(CreateHostCommand.url, request);
@@ -42,7 +38,7 @@ export function createHostsApi(http: HttpClient): HostsApi {
     list,
 
     ensureVirtualHost: async ({ countryCode, remark, address, inbound, xrayJsonTemplateUuid }) => {
-      const tag = virtualHostTag(countryCode);
+      const tag = countryCode.toUpperCase();
       const hosts = await list();
       const existing = hosts.find((host) =>
         host.tags?.some((hostTag) => hostTag.toUpperCase() === tag),

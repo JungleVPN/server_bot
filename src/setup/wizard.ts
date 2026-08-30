@@ -708,7 +708,7 @@ async function runPanelSetup(
           },
           sni: host.address,
           fingerprint: 'firefox',
-          tags: [`${countryCode}_${config.node.type}`],
+          tags: [`${countryCode}_${config.node.type}`, countryCode],
           isHidden: true,
           overrideSniFromAddress: true,
           isDisabled: false,
@@ -903,7 +903,7 @@ async function handleConfirm(userId: number, config: SetupConfig, ctx: Context):
           if (jungleResult.success) {
             markJungleSetupRun(config.ssh.host);
             await reply(
-              `✅ <b>All done!</b>\n\nServer scripts complete.\n` +
+              `✅ <b>All done!</b>\n\nServer <code>${config.ssh.host}</code> scripts complete.\n` +
                 `SSH port is now <code>${jungleResult.newSshPort}</code>.`,
             );
           } else {

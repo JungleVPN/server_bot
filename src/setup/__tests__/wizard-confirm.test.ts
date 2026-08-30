@@ -407,12 +407,12 @@ describe('wz:confirm — host configuration', () => {
         address: 'de.example.com',
         sni: 'de.example.com',
         port: 443,
-        tags: ['DE_PRIMARY'],
+        tags: ['DE_PRIMARY', 'DE'],
       }),
     );
   });
 
-  it('tags the host with the node role selected in the wizard', async () => {
+  it('tags the host with the node role selected in the wizard and the country tag', async () => {
     mockBuildFinalConfig.mockReturnValueOnce({
       ...makeSetupConfig(),
       node: { ...makeSetupConfig().node, type: 'FALLBACK' },
@@ -423,7 +423,7 @@ describe('wz:confirm — host configuration', () => {
 
     const client = mockCreateRemnawaveClient.mock.results[0]?.value;
     expect(client.hosts.create).toHaveBeenCalledWith(
-      expect.objectContaining({ tags: ['DE_FALLBACK'] }),
+      expect.objectContaining({ tags: ['DE_FALLBACK', 'DE'] }),
     );
   });
 
@@ -732,6 +732,17 @@ describe('wz:confirm — jungle setup memory', () => {
 
     expect(mockRunJungleSetup).not.toHaveBeenCalled();
     expect(replies.some((r) => r.toLowerCase().includes('jungle'))).toBe(true);
+  });
+
+  it('includes the server IP in the final success message', async () => {
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('All done') && r.includes(makeSetupConfig().ssh.host))).toBe(
+      true,
+    );
   });
 });
 
