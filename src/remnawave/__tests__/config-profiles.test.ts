@@ -338,4 +338,55 @@ describe('createConfigProfilesApi', () => {
       await expect(api.getInboundUuids(PROFILE_UUID)).rejects.toThrow('Not found');
     });
   });
+
+  describe('ensureVirtualProfile', () => {
+    function makeHttp() {
+      return makeHttpClient({
+        get: vi.fn().mockImplementation((url: string) =>
+          url === GetConfigProfilesCommand.url
+            ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+            : Promise.resolve(makeKeypairsRaw()),
+        ),
+        post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
+      });
+    }
+
+    it('fetches X25519 keypairs from the panel before creating the profile', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.ensureVirtualProfile('DE');
+
+      expect(http.get).toHaveBeenCalledWith(GenerateX25519Command.url);
+    });
+
+    it('creates the profile with the panel-generated private key, not raw random bytes', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.ensureVirtualProfile('DE');
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const inbounds = config.inbounds as Array<Record<string, unknown>>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      expect(realitySettings.privateKey).toBe('priv-key-1');
+    });
+
+    it('returns the existing profile without fetching keys when the name already exists', async () => {
+      const existing: Record<string, unknown> = { ...makeProfileRaw(), name: 'DE_VIRT' };
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({
+          response: { total: 1, configProfiles: [existing] },
+        }),
+        post: vi.fn(),
+      });
+      const api = createConfigProfilesApi(http);
+
+      const result = await api.ensureVirtualProfile('DE');
+
+      expect(http.post).not.toHaveBeenCalled();
+      expect(result.uuid).toBe(existing.uuid);
+    });
+  });
 });

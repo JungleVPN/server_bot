@@ -82,10 +82,14 @@ export function createConfigProfilesApi(http: HttpClient): ConfigProfilesApi {
       const existing = configProfiles.find((p) => p.name.toUpperCase() === name.toUpperCase());
       if (existing) return existing;
 
+      const keysData = await http.get(GenerateX25519Command.url);
+      const { keypairs } = GenerateX25519Command.ResponseSchema.parse(keysData).response;
+      const { privateKey } = keypairs[0];
+
       const config = getVirtualTemplate({
         countryCode,
         shortIds: generateShortIds(3),
-        privateKey: randomBytes(32).toString('hex'),
+        privateKey,
       });
 
       const data = await http.post(CreateConfigProfileCommand.url, { name, config });
