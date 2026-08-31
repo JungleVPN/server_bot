@@ -5,7 +5,8 @@ import {
   GetConfigProfilesCommand,
   GetInboundsByProfileUuidCommand,
 } from '@remnawave/backend-contract';
-import { getTemplate, getVirtualTemplate } from '../profile-config/template.js';
+import { getBridgeTemplate, getTemplate, getVirtualTemplate } from '../profile-config/template.js';
+import { derivePublicKey } from '../profile-config/x25519.js';
 import type { HttpClient } from './http.js';
 
 type CreateFromTemplateParams = {
@@ -14,7 +15,44 @@ type CreateFromTemplateParams = {
   serverNames: string[];
 };
 
+type EnsureBridgeProfileParams = {
+  countryCode: string;
+  nodeAddress: string;
+  serverNames: string[];
+  // raw config of the CC_PRIMARY profile, as returned by the panel
+  primaryConfig: unknown;
+  // service user's vless id used to authenticate against the primary node
+  vlessId: string;
+};
+
 type VirtualProfileResult = { uuid: string; name: string };
+
+type PrimaryRealityDetails = { address: string; shortId: string; privateKey: string };
+
+function extractPrimaryRealityDetails(config: unknown): PrimaryRealityDetails | null {
+  if (typeof config !== 'object' || config === null) return null;
+
+  const inbounds = (config as { inbounds?: unknown }).inbounds;
+  if (!Array.isArray(inbounds) || inbounds.length === 0) return null;
+
+  const inbound = inbounds[0] as Record<string, unknown>;
+  const streamSettings = inbound.streamSettings as Record<string, unknown> | undefined;
+  const realitySettings = streamSettings?.realitySettings as Record<string, unknown> | undefined;
+  const shortIds = realitySettings?.shortIds;
+  const privateKey = realitySettings?.privateKey;
+  const address = inbound.listen;
+
+  if (
+    typeof address !== 'string' ||
+    typeof privateKey !== 'string' ||
+    !Array.isArray(shortIds) ||
+    typeof shortIds[0] !== 'string'
+  ) {
+    return null;
+  }
+
+  return { address, shortId: shortIds[0], privateKey };
+}
 
 export type ConfigProfilesApi = {
   create(
@@ -26,6 +64,9 @@ export type ConfigProfilesApi = {
   listAll(): Promise<GetConfigProfilesCommand.Response['response']['configProfiles']>;
   getInboundUuids(profileUuid: string): Promise<string[]>;
   ensureVirtualProfile(countryCode: string): Promise<VirtualProfileResult>;
+  ensureBridgeProfile(
+    params: EnsureBridgeProfileParams,
+  ): Promise<CreateConfigProfileCommand.Response['response']>;
 };
 
 function generateShortIds(count: number): string[] {
@@ -90,6 +131,48 @@ export function createConfigProfilesApi(http: HttpClient): ConfigProfilesApi {
         countryCode,
         shortIds: generateShortIds(3),
         privateKey,
+      });
+
+      const data = await http.post(CreateConfigProfileCommand.url, { name, config });
+      return CreateConfigProfileCommand.ResponseSchema.parse(data).response;
+    },
+
+    ensureBridgeProfile: async ({
+      countryCode,
+      nodeAddress,
+      serverNames,
+      primaryConfig,
+      vlessId,
+    }) => {
+      const name = `${countryCode}_BRIDGE`;
+
+      const listData = await http.get(GetConfigProfilesCommand.url);
+      const { configProfiles } = GetConfigProfilesCommand.ResponseSchema.parse(listData).response;
+      const existing = configProfiles.find((p) => p.name.toUpperCase() === name.toUpperCase());
+      if (existing) return existing;
+
+      const primary = extractPrimaryRealityDetails(primaryConfig);
+      if (!primary) {
+        throw new Error(`Primary profile config for "${countryCode}" is missing reality settings`);
+      }
+
+      const keysData = await http.get(GenerateX25519Command.url);
+      const { keypairs } = GenerateX25519Command.ResponseSchema.parse(keysData).response;
+      const { privateKey } = keypairs[0];
+
+      const config = getBridgeTemplate({
+        tag: name,
+        listen: nodeAddress,
+        shortIds: generateShortIds(3),
+        privateKey,
+        serverNames,
+        bridge: {
+          countryCode,
+          vlessId,
+          primaryAddress: primary.address,
+          primaryShortId: primary.shortId,
+          primaryPublicKey: derivePublicKey(primary.privateKey),
+        },
       });
 
       const data = await http.post(CreateConfigProfileCommand.url, { name, config });

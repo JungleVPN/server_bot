@@ -5,6 +5,7 @@ import {
   GetInboundsByProfileUuidCommand,
 } from '@remnawave/backend-contract';
 import { describe, expect, it, vi } from 'vitest';
+import { derivePublicKey } from '../../profile-config/x25519.js';
 import type { HttpClient } from '../http.js';
 import { createConfigProfilesApi } from '../config-profiles.js';
 
@@ -55,10 +56,10 @@ describe('createConfigProfilesApi', () => {
 
       await api.create({ name: 'my-profile', config: xrayConfig });
 
-      expect(http.post).toHaveBeenCalledWith(
-        CreateConfigProfileCommand.url,
-        { name: 'my-profile', config: xrayConfig },
-      );
+      expect(http.post).toHaveBeenCalledWith(CreateConfigProfileCommand.url, {
+        name: 'my-profile',
+        config: xrayConfig,
+      });
     });
 
     it('returns the parsed config profile', async () => {
@@ -92,11 +93,13 @@ describe('createConfigProfilesApi', () => {
 
     function makeHttp() {
       return makeHttpClient({
-        get: vi.fn().mockImplementation((url: string) =>
-          url === GetConfigProfilesCommand.url
-            ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
-            : Promise.resolve(makeKeypairsRaw()),
-        ),
+        get: vi
+          .fn()
+          .mockImplementation((url: string) =>
+            url === GetConfigProfilesCommand.url
+              ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+              : Promise.resolve(makeKeypairsRaw()),
+          ),
         post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
       });
     }
@@ -119,7 +122,8 @@ describe('createConfigProfilesApi', () => {
       const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
       const config = body.config as Record<string, unknown>;
       const inbounds = config.inbounds as Array<Record<string, unknown>>;
-      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>)
+        .realitySettings as Record<string, unknown>;
       expect(realitySettings.privateKey).toBe('priv-key-1');
     });
 
@@ -132,7 +136,8 @@ describe('createConfigProfilesApi', () => {
       const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
       const config = body.config as Record<string, unknown>;
       const inbounds = config.inbounds as Array<Record<string, unknown>>;
-      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>)
+        .realitySettings as Record<string, unknown>;
       expect((realitySettings.shortIds as string[]).length).toBe(3);
     });
 
@@ -145,7 +150,8 @@ describe('createConfigProfilesApi', () => {
       const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
       const config = body.config as Record<string, unknown>;
       const inbounds = config.inbounds as Array<Record<string, unknown>>;
-      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>)
+        .realitySettings as Record<string, unknown>;
       expect(realitySettings.serverNames).toEqual(['example.com']);
     });
 
@@ -214,11 +220,13 @@ describe('createConfigProfilesApi', () => {
 
     it('propagates errors from profile creation', async () => {
       const http = makeHttpClient({
-        get: vi.fn().mockImplementation((url: string) =>
-          url === GetConfigProfilesCommand.url
-            ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
-            : Promise.resolve(makeKeypairsRaw()),
-        ),
+        get: vi
+          .fn()
+          .mockImplementation((url: string) =>
+            url === GetConfigProfilesCommand.url
+              ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+              : Promise.resolve(makeKeypairsRaw()),
+          ),
         post: vi.fn().mockRejectedValue(new Error('Create failed')),
       });
       const api = createConfigProfilesApi(http);
@@ -303,9 +311,7 @@ describe('createConfigProfilesApi', () => {
 
       await api.getInboundUuids(PROFILE_UUID);
 
-      expect(http.get).toHaveBeenCalledWith(
-        GetInboundsByProfileUuidCommand.url(PROFILE_UUID),
-      );
+      expect(http.get).toHaveBeenCalledWith(GetInboundsByProfileUuidCommand.url(PROFILE_UUID));
     });
 
     it('returns an array of inbound UUIDs', async () => {
@@ -342,11 +348,13 @@ describe('createConfigProfilesApi', () => {
   describe('ensureVirtualProfile', () => {
     function makeHttp() {
       return makeHttpClient({
-        get: vi.fn().mockImplementation((url: string) =>
-          url === GetConfigProfilesCommand.url
-            ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
-            : Promise.resolve(makeKeypairsRaw()),
-        ),
+        get: vi
+          .fn()
+          .mockImplementation((url: string) =>
+            url === GetConfigProfilesCommand.url
+              ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+              : Promise.resolve(makeKeypairsRaw()),
+          ),
         post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
       });
     }
@@ -369,7 +377,8 @@ describe('createConfigProfilesApi', () => {
       const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
       const config = body.config as Record<string, unknown>;
       const inbounds = config.inbounds as Array<Record<string, unknown>>;
-      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>).realitySettings as Record<string, unknown>;
+      const realitySettings = (inbounds[0].streamSettings as Record<string, unknown>)
+        .realitySettings as Record<string, unknown>;
       expect(realitySettings.privateKey).toBe('priv-key-1');
     });
 
@@ -387,6 +396,118 @@ describe('createConfigProfilesApi', () => {
 
       expect(http.post).not.toHaveBeenCalled();
       expect(result.uuid).toBe(existing.uuid);
+    });
+  });
+
+  describe('ensureBridgeProfile', () => {
+    const primaryPrivateKey = 'kJmZ0X2q3vY8N7rQwXk9pL4hT6fB1dC5eA0sZ3uW8mI';
+
+    function makePrimaryConfig(): Record<string, unknown> {
+      return {
+        inbounds: [
+          {
+            listen: '5.6.7.8',
+            streamSettings: {
+              realitySettings: {
+                shortIds: ['primary-short-id', 'unused-1', 'unused-2'],
+                privateKey: primaryPrivateKey,
+              },
+            },
+          },
+        ],
+      };
+    }
+
+    const bridgeInput = {
+      countryCode: 'DE',
+      nodeAddress: '9.9.9.9',
+      serverNames: ['bridge.example.com'],
+      primaryConfig: makePrimaryConfig(),
+      vlessId: 'service-user-vless-id',
+    };
+
+    function makeHttp() {
+      return makeHttpClient({
+        get: vi
+          .fn()
+          .mockImplementation((url: string) =>
+            url === GetConfigProfilesCommand.url
+              ? Promise.resolve({ response: { total: 0, configProfiles: [] } })
+              : Promise.resolve(makeKeypairsRaw()),
+          ),
+        post: vi.fn().mockResolvedValue({ response: makeProfileRaw() }),
+      });
+    }
+
+    it('fetches X25519 keypairs for the bridge inbound before creating the profile', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.ensureBridgeProfile(bridgeInput);
+
+      expect(http.get).toHaveBeenCalledWith(GenerateX25519Command.url);
+    });
+
+    it('creates the profile named <countryCode>_BRIDGE', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.ensureBridgeProfile(bridgeInput);
+
+      expect(http.post).toHaveBeenCalledWith(
+        CreateConfigProfileCommand.url,
+        expect.objectContaining({ name: 'DE_BRIDGE' }),
+      );
+    });
+
+    it('adds a CC_BRIDGE outbound pointing at the primary node with the service user id', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.ensureBridgeProfile(bridgeInput);
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const outbounds = config.outbounds as Array<Record<string, unknown>>;
+      const bridgeOutbound = outbounds.find((o) => o.tag === 'TO_DE');
+      expect(bridgeOutbound).toBeDefined();
+
+      const vnext = (bridgeOutbound?.settings as { vnext: Array<Record<string, unknown>> })
+        .vnext[0];
+      expect(vnext.address).toBe('5.6.7.8');
+      const user = (vnext.users as Array<Record<string, unknown>>)[0];
+      expect(user.id).toBe('service-user-vless-id');
+
+      const realitySettings = (
+        bridgeOutbound?.streamSettings as { realitySettings: Record<string, unknown> }
+      ).realitySettings;
+      expect(realitySettings.shortId).toBe('primary-short-id');
+      expect(realitySettings.password).toBe(derivePublicKey(primaryPrivateKey));
+    });
+
+    it('returns the existing profile without creating when the name already exists', async () => {
+      const existing: Record<string, unknown> = { ...makeProfileRaw(), name: 'DE_BRIDGE' };
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({
+          response: { total: 1, configProfiles: [existing] },
+        }),
+        post: vi.fn(),
+      });
+      const api = createConfigProfilesApi(http);
+
+      const result = await api.ensureBridgeProfile(bridgeInput);
+
+      expect(http.post).not.toHaveBeenCalled();
+      expect(result.uuid).toBe(existing.uuid);
+    });
+
+    it('rejects when the primary profile config has no reality settings', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await expect(
+        api.ensureBridgeProfile({ ...bridgeInput, primaryConfig: {} }),
+      ).rejects.toThrow();
     });
   });
 });

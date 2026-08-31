@@ -61,6 +61,28 @@ vi.mock('../../remnawave/client.js', () => ({
     configProfiles: {
       createFromTemplate: vi.fn().mockResolvedValue({ uuid: 'profile-uuid', name: 'my-profile' }),
       getInboundUuids: vi.fn().mockResolvedValue(['inbound-uuid-1', 'inbound-uuid-2']),
+      listAll: vi.fn().mockResolvedValue([
+        {
+          uuid: 'primary-profile-uuid',
+          name: 'DE_PRIMARY',
+          config: {
+            inbounds: [
+              {
+                listen: '5.6.7.8',
+                streamSettings: {
+                  realitySettings: {
+                    shortIds: ['primary-short-id'],
+                    privateKey: 'primary-priv-key',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ]),
+      ensureBridgeProfile: vi
+        .fn()
+        .mockResolvedValue({ uuid: 'bridge-profile-uuid', name: 'DE_BRIDGE' }),
     },
     hosts: {
       create: vi.fn().mockResolvedValue({}),
@@ -75,7 +97,7 @@ vi.mock('../../remnawave/client.js', () => ({
       updateInbounds: vi.fn().mockResolvedValue(undefined),
     },
     users: {
-      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RURU' }),
+      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RURU', vlessUuid: 'vless-uuid-1' }),
     },
   })),
 }));
@@ -378,9 +400,9 @@ describe('wz:confirm — BRIDGE service user', () => {
     const client = mockCreateRemnawaveClient.mock.results[0]?.value;
     const ensureServiceUserOrder = vi.mocked(client.users.ensureServiceUser).mock
       .invocationCallOrder[0];
-    const createFromTemplateOrder = vi.mocked(client.configProfiles.createFromTemplate).mock
+    const ensureBridgeProfileOrder = vi.mocked(client.configProfiles.ensureBridgeProfile).mock
       .invocationCallOrder[0];
-    expect(ensureServiceUserOrder).toBeLessThan(createFromTemplateOrder);
+    expect(ensureServiceUserOrder).toBeLessThan(ensureBridgeProfileOrder);
   });
 
   it('replies with success message including the service user name', async () => {
@@ -410,6 +432,98 @@ describe('wz:confirm — BRIDGE service user', () => {
 
     expect(replies.some((r) => r.includes('⚠️') && r.includes('Conflict'))).toBe(true);
     expect(client.configProfiles.createFromTemplate).toHaveBeenCalled();
+  });
+});
+
+describe('wz:confirm — CC_BRIDGE profile configuration', () => {
+  function makeBridgeConfig(): SetupConfig {
+    return {
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'BRIDGE' },
+      hosts: [{ remark: 'DE Bridge', address: 'de-bridge.example.com' }],
+    };
+  }
+
+  it('uses ensureBridgeProfile instead of createFromTemplate for a BRIDGE node', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce(makeBridgeConfig());
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.configProfiles.ensureBridgeProfile).toHaveBeenCalled();
+    expect(client.configProfiles.createFromTemplate).not.toHaveBeenCalled();
+  });
+
+  it('builds the bridge profile from the country code, node address and hosts', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce(makeBridgeConfig());
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.configProfiles.ensureBridgeProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        countryCode: 'DE',
+        nodeAddress: '1.2.3.4',
+        serverNames: ['de-bridge.example.com'],
+      }),
+    );
+  });
+
+  it('passes the CC_PRIMARY profile config found by listAll and the service user vless id', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce(makeBridgeConfig());
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    const primaryProfile = (await client.configProfiles.listAll())[0];
+    expect(client.configProfiles.ensureBridgeProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        primaryConfig: primaryProfile.config,
+        vlessId: 'vless-uuid-1',
+      }),
+    );
+  });
+
+  it('creates the node using the bridge profile uuid', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce(makeBridgeConfig());
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(mockEnsureNode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configProfile: expect.objectContaining({ activeConfigProfileUuid: 'bridge-profile-uuid' }),
+      }),
+    );
+  });
+
+  it('replies with failure and does not create the node when no PRIMARY profile exists for the country', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce(makeBridgeConfig());
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.configProfiles.listAll).mockResolvedValue([]);
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('Create profile failed'))).toBe(true);
+    expect(client.configProfiles.ensureBridgeProfile).not.toHaveBeenCalled();
+    expect(mockEnsureNode).not.toHaveBeenCalled();
+  });
+
+  it('replies with failure when ensureBridgeProfile rejects', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce(makeBridgeConfig());
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.configProfiles.ensureBridgeProfile).mockRejectedValue(
+      new Error('Bridge profile creation failed'),
+    );
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('Bridge profile creation failed'))).toBe(true);
   });
 });
 

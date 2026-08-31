@@ -132,6 +132,83 @@ export const getTemplate = (config: {
   };
 };
 
+export const getBridgeTemplate = (config: {
+  // profile name, e.g. "DE_BRIDGE"
+  tag: string;
+  // bridge server's own IP
+  listen: string;
+  network?: string;
+  // 3 generated shortIds for the bridge's own inbound
+  shortIds: string[];
+  // generated for the bridge's own inbound
+  privateKey: string;
+  // SNI for the bridge's own inbound
+  serverNames: string[];
+  // details needed to relay traffic onward to the primary node
+  bridge: {
+    // country code shared with the primary node, e.g. "DE"
+    countryCode: string;
+    // service user's vless id, used to authenticate against the primary node
+    vlessId: string;
+    // primary node's address
+    primaryAddress: string;
+    // primary profile's shortId
+    primaryShortId: string;
+    // public key derived from the primary profile's private key
+    primaryPublicKey: string;
+  };
+}) => {
+  const base = getTemplate(config);
+  const outboundTag = `TO_${config.bridge.countryCode.toUpperCase()}`;
+
+  return {
+    ...base,
+    outbounds: [
+      ...base.outbounds,
+      {
+        tag: outboundTag,
+        protocol: 'vless',
+        settings: {
+          vnext: [
+            {
+              port: 443,
+              users: [
+                {
+                  id: config.bridge.vlessId,
+                  flow: 'xtls-rprx-vision',
+                  level: 0,
+                  encryption: 'none',
+                },
+              ],
+              address: config.bridge.primaryAddress,
+            },
+          ],
+        },
+        streamSettings: {
+          network: 'raw',
+          security: 'reality',
+          realitySettings: {
+            shortId: config.bridge.primaryShortId,
+            password: config.bridge.primaryPublicKey,
+            serverName: config.bridge.primaryAddress,
+            fingerprint: 'firefox',
+          },
+        },
+      },
+    ],
+    routing: {
+      ...base.routing,
+      rules: [
+        ...base.routing.rules,
+        {
+          inboundTag: [config.tag],
+          outboundTag,
+        },
+      ],
+    },
+  };
+};
+
 export const getVirtualTemplate = (config: {
   // country code, e.g. "DE"
   countryCode: string;
@@ -147,12 +224,7 @@ export const getVirtualTemplate = (config: {
       loglevel: 'error',
     },
     dns: {
-      servers: [
-        'https://1.1.1.1/dns-query',
-        'https://8.8.8.8/dns-query',
-        '1.1.1.1',
-        '8.8.8.8',
-      ],
+      servers: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query', '1.1.1.1', '8.8.8.8'],
       queryStrategy: 'UseIPv4',
     },
     inbounds: [

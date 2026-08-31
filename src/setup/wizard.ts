@@ -564,10 +564,12 @@ async function runPanelSetup(
   reply: Reply,
   options: { createNode: boolean } = { createNode: true },
 ): Promise<{ success: boolean }> {
+  let bridgeServiceUser: Awaited<ReturnType<typeof remnawave.users.ensureServiceUser>> | null =
+    null;
   if (config.node.type === 'BRIDGE') {
     const serviceUserUsername = `RU${config.node.countryCode.toUpperCase()}`;
     try {
-      await remnawave.users.ensureServiceUser({
+      bridgeServiceUser = await remnawave.users.ensureServiceUser({
         username: serviceUserUsername,
         expireAt: BRIDGE_SERVICE_USER_EXPIRE_AT,
         hwidDeviceLimit: BRIDGE_SERVICE_USER_HWID_DEVICE_LIMIT,
@@ -582,15 +584,38 @@ async function runPanelSetup(
   }
 
   let profile: Awaited<ReturnType<typeof remnawave.configProfiles.createFromTemplate>>;
-  try {
-    profile = await remnawave.configProfiles.createFromTemplate({
-      profileName: config.configProfile.name,
-      nodeAddress: config.node.address,
-      serverNames: config.hosts.map((h) => h.address),
-    });
-  } catch (err) {
-    await reply(`❌ <b>Create profile failed:</b> ${logApiError('createFromTemplate', err)}`);
-    return { success: false };
+  if (config.node.type === 'BRIDGE' && bridgeServiceUser) {
+    try {
+      const countryCode = config.node.countryCode;
+      const primaryName = `${countryCode.toUpperCase()}_PRIMARY`;
+      const existingProfiles = await remnawave.configProfiles.listAll();
+      const primaryProfile = existingProfiles.find((p) => p.name.toUpperCase() === primaryName);
+      if (!primaryProfile) {
+        throw new Error(`No PRIMARY config profile found for country code "${countryCode}"`);
+      }
+
+      profile = await remnawave.configProfiles.ensureBridgeProfile({
+        countryCode,
+        nodeAddress: config.node.address,
+        serverNames: config.hosts.map((h) => h.address),
+        primaryConfig: primaryProfile.config,
+        vlessId: bridgeServiceUser.vlessUuid,
+      });
+    } catch (err) {
+      await reply(`❌ <b>Create profile failed:</b> ${logApiError('ensureBridgeProfile', err)}`);
+      return { success: false };
+    }
+  } else {
+    try {
+      profile = await remnawave.configProfiles.createFromTemplate({
+        profileName: config.configProfile.name,
+        nodeAddress: config.node.address,
+        serverNames: config.hosts.map((h) => h.address),
+      });
+    } catch (err) {
+      await reply(`❌ <b>Create profile failed:</b> ${logApiError('createFromTemplate', err)}`);
+      return { success: false };
+    }
   }
 
   let virtualProfile: Awaited<
