@@ -38,6 +38,14 @@ import type { HostConfig, PanelSetupConfig, SetupConfig, WizardSession } from '.
 
 const SELFSTEAL_PORT = 9443;
 
+const BRIDGE_SERVICE_USER_EXPIRE_AT = new Date('2099-12-31T23:59:59.000Z');
+const BRIDGE_SERVICE_USER_HWID_DEVICE_LIMIT = 0;
+const BRIDGE_SERVICE_USER_INTERNAL_SQUADS = [
+  '6f40164a-51d0-432a-8fa3-3e1311e13757',
+  'a81873ad-d9ed-492d-adee-1fa5a25263a7',
+  '255bc730-3953-476d-a6b9-aeed91f79df7',
+];
+
 // ---- Validation ----
 
 function isValidHost(value: string): boolean {
@@ -556,6 +564,23 @@ async function runPanelSetup(
   reply: Reply,
   options: { createNode: boolean } = { createNode: true },
 ): Promise<{ success: boolean }> {
+  if (config.node.type === 'BRIDGE') {
+    const serviceUserUsername = `RU${config.node.countryCode.toUpperCase()}`;
+    try {
+      await remnawave.users.ensureServiceUser({
+        username: serviceUserUsername,
+        expireAt: BRIDGE_SERVICE_USER_EXPIRE_AT,
+        hwidDeviceLimit: BRIDGE_SERVICE_USER_HWID_DEVICE_LIMIT,
+        activeInternalSquads: BRIDGE_SERVICE_USER_INTERNAL_SQUADS,
+      });
+      await reply(`✅ <b>Service user ready:</b> <code>${serviceUserUsername}</code>`);
+    } catch (err) {
+      await reply(
+        `⚠️ <b>Failed to ensure service user:</b> ${logApiError('users.ensureServiceUser', err)}`,
+      );
+    }
+  }
+
   let profile: Awaited<ReturnType<typeof remnawave.configProfiles.createFromTemplate>>;
   try {
     profile = await remnawave.configProfiles.createFromTemplate({

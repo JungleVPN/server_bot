@@ -11,6 +11,7 @@ import {
   createSubscriptionTemplatesApi,
   type SubscriptionTemplatesApi,
 } from './subscription-templates.js';
+import { createUsersApi, type UsersApi } from './users.js';
 
 export type RemnawaveClientConfig = {
   baseUrl: string;
@@ -24,6 +25,7 @@ export type RemnawaveClient = {
   hosts: HostsApi;
   subscriptionTemplates: SubscriptionTemplatesApi;
   internalSquads: InternalSquadsApi;
+  users: UsersApi;
 };
 
 export function createRemnawaveClient(config: RemnawaveClientConfig): RemnawaveClient {
@@ -36,5 +38,6 @@ export function createRemnawaveClient(config: RemnawaveClientConfig): RemnawaveC
     hosts: createHostsApi(http),
     subscriptionTemplates: createSubscriptionTemplatesApi(http),
     internalSquads: createInternalSquadsApi(http),
+    users: createUsersApi(http),
   };
 }

@@ -74,6 +74,9 @@ vi.mock('../../remnawave/client.js', () => ({
       getInboundUuids: vi.fn().mockResolvedValue([]),
       updateInbounds: vi.fn().mockResolvedValue(undefined),
     },
+    users: {
+      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RURU' }),
+    },
   })),
 }));
 
@@ -292,6 +295,7 @@ describe('wz:confirm — Remnawave Node installation', () => {
       hosts: {} as never,
       subscriptionTemplates: {} as never,
       internalSquads: {} as never,
+      users: {} as never,
     });
     const replies: string[] = [];
     const ctx = makeCtx(replies);
@@ -316,6 +320,96 @@ describe('wz:confirm — Remnawave Node installation', () => {
     if (client) {
       expect(client.configProfiles.createFromSnippet).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('wz:confirm — BRIDGE service user', () => {
+  it('does not create a service user when the node type is not BRIDGE', async () => {
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.users.ensureServiceUser).not.toHaveBeenCalled();
+  });
+
+  it('creates the service user named after the node country code when the node type is BRIDGE', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'BRIDGE' },
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.users.ensureServiceUser).toHaveBeenCalledWith({
+      username: 'RUDE',
+      expireAt: new Date('2099-12-31T23:59:59.000Z'),
+      hwidDeviceLimit: 0,
+      activeInternalSquads: [
+        '6f40164a-51d0-432a-8fa3-3e1311e13757',
+        'a81873ad-d9ed-492d-adee-1fa5a25263a7',
+        '255bc730-3953-476d-a6b9-aeed91f79df7',
+      ],
+    });
+  });
+
+  it('uppercases the country code when building the service user username', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'BRIDGE', countryCode: 'ru' },
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.users.ensureServiceUser).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'RURU' }),
+    );
+  });
+
+  it('creates the service user before creating the profile', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'BRIDGE' },
+    });
+    const ctx = makeCtx();
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    const ensureServiceUserOrder = vi.mocked(client.users.ensureServiceUser).mock
+      .invocationCallOrder[0];
+    const createFromTemplateOrder = vi.mocked(client.configProfiles.createFromTemplate).mock
+      .invocationCallOrder[0];
+    expect(ensureServiceUserOrder).toBeLessThan(createFromTemplateOrder);
+  });
+
+  it('replies with success message including the service user name', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'BRIDGE' },
+    });
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('RUDE'))).toBe(true);
+  });
+
+  it('replies with a warning and still creates the profile when service user creation fails', async () => {
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      node: { ...makeSetupConfig().node, type: 'BRIDGE' },
+    });
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.users.ensureServiceUser).mockRejectedValue(new Error('Conflict'));
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const replies: string[] = [];
+    const ctx = makeCtx(replies);
+
+    await handleWizardCallback(ctx as never, 'wz:confirm');
+
+    expect(replies.some((r) => r.includes('⚠️') && r.includes('Conflict'))).toBe(true);
+    expect(client.configProfiles.createFromTemplate).toHaveBeenCalled();
   });
 });
 
@@ -740,9 +834,9 @@ describe('wz:confirm — jungle setup memory', () => {
 
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
-    expect(replies.some((r) => r.includes('All done') && r.includes(makeSetupConfig().ssh.host))).toBe(
-      true,
-    );
+    expect(
+      replies.some((r) => r.includes('All done') && r.includes(makeSetupConfig().ssh.host)),
+    ).toBe(true);
   });
 });
 
