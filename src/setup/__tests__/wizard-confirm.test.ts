@@ -97,7 +97,7 @@ vi.mock('../../remnawave/client.js', () => ({
       updateInbounds: vi.fn().mockResolvedValue(undefined),
     },
     users: {
-      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RURU', vlessUuid: 'vless-uuid-1' }),
+      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RU_RU', vlessUuid: 'vless-uuid-1' }),
     },
   })),
 }));
@@ -364,7 +364,7 @@ describe('wz:confirm — BRIDGE service user', () => {
 
     const client = mockCreateRemnawaveClient.mock.results[0]?.value;
     expect(client.users.ensureServiceUser).toHaveBeenCalledWith({
-      username: 'RUDE',
+      username: 'RU_DE',
       expireAt: new Date('2099-12-31T23:59:59.000Z'),
       hwidDeviceLimit: 0,
       activeInternalSquads: [
@@ -385,7 +385,7 @@ describe('wz:confirm — BRIDGE service user', () => {
 
     const client = mockCreateRemnawaveClient.mock.results[0]?.value;
     expect(client.users.ensureServiceUser).toHaveBeenCalledWith(
-      expect.objectContaining({ username: 'RURU' }),
+      expect.objectContaining({ username: 'RU_RU' }),
     );
   });
 
@@ -414,7 +414,7 @@ describe('wz:confirm — BRIDGE service user', () => {
     const ctx = makeCtx(replies);
     await handleWizardCallback(ctx as never, 'wz:confirm');
 
-    expect(replies.some((r) => r.includes('RUDE'))).toBe(true);
+    expect(replies.some((r) => r.includes('RU_DE'))).toBe(true);
   });
 
   it('replies with a warning and still creates the profile when service user creation fails', async () => {

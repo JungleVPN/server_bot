@@ -34,7 +34,13 @@ import {
   saveConfirmedConfig,
   saveConfirmedPanelConfig,
 } from './state.js';
-import type { HostConfig, PanelSetupConfig, SetupConfig, WizardSession } from './types.js';
+import type {
+  HostConfig,
+  PanelSetupConfig,
+  ProfileTransport,
+  SetupConfig,
+  WizardSession,
+} from './types.js';
 
 const SELFSTEAL_PORT = 9443;
 
@@ -129,6 +135,15 @@ async function sendNodeTypePrompt(ctx: Context, countryCode: string): Promise<vo
     '📡 <b>Node [2/2]</b>\n\n' +
       `Country: <code>${countryCode}</code>\n\n` +
       'Select the node role — this determines the node name (e.g. <code>DE_PRIMARY</code>):',
+    kb,
+  );
+}
+
+async function sendNodeTransportPrompt(ctx: Context): Promise<void> {
+  const kb = new InlineKeyboard().text('gRPC', 'wz:grpc').text('Raw (Reality)', 'wz:raw');
+  await sendPrompt(
+    ctx,
+    '📡 <b>Transport</b>\n\nSelect the transport for the client-facing inbound:',
     kb,
   );
 }
@@ -327,7 +342,8 @@ export async function handleWizardText(ctx: Context): Promise<void> {
     }
 
     case 'host_more':
-    case 'node_type': {
+    case 'node_type':
+    case 'node_transport': {
       await ctx.reply('👆 Please use the buttons to answer.');
       break;
     }
@@ -410,6 +426,12 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
     const nodeType: NodeType =
       data === 'wz:primary' ? 'PRIMARY' : data === 'wz:fallback' ? 'FALLBACK' : 'BRIDGE';
     await handleNodeType(userId, session, ctx, nodeType);
+    return;
+  }
+
+  if (data === 'wz:grpc' || data === 'wz:raw') {
+    const transport: ProfileTransport = data === 'wz:grpc' ? 'grpc' : 'raw';
+    await handleNodeTransport(userId, session, ctx, transport);
     return;
   }
 
@@ -515,6 +537,27 @@ async function handleNodeType(
   await ctx.reply(`✓ Node name: <code>${name}</code>\n✓ Config profile: <code>${name}</code>`, {
     parse_mode: 'HTML',
   });
+  advanceStep(userId, 'node_transport');
+  await sendNodeTransportPrompt(ctx);
+}
+
+async function handleNodeTransport(
+  userId: number,
+  session: WizardSession,
+  ctx: Context,
+  transport: ProfileTransport,
+): Promise<void> {
+  const name = session.config.node?.name;
+  if (!name) {
+    await ctx.reply('❌ Setup data is incomplete. Use /full to start again.');
+    return;
+  }
+
+  patchConfig(userId, {
+    configProfile: { ...session.config.configProfile, transport },
+  });
+
+  await ctx.reply(`✓ Transport: <code>${transport}</code>`, { parse_mode: 'HTML' });
   await finalizeHost(userId, name, ctx);
 }
 
@@ -567,7 +610,7 @@ async function runPanelSetup(
   let bridgeServiceUser: Awaited<ReturnType<typeof remnawave.users.ensureServiceUser>> | null =
     null;
   if (config.node.type === 'BRIDGE') {
-    const serviceUserUsername = `RU${config.node.countryCode.toUpperCase()}`;
+    const serviceUserUsername = `RU_${config.node.countryCode.toUpperCase()}`;
     try {
       bridgeServiceUser = await remnawave.users.ensureServiceUser({
         username: serviceUserUsername,
@@ -611,6 +654,7 @@ async function runPanelSetup(
         profileName: config.configProfile.name,
         nodeAddress: config.node.address,
         serverNames: config.hosts.map((h) => h.address),
+        transport: config.configProfile.transport,
       });
     } catch (err) {
       await reply(`❌ <b>Create profile failed:</b> ${logApiError('createFromTemplate', err)}`);

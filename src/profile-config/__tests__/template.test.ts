@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getBridgeTemplate } from '../template.js';
+import { getBridgeTemplate, getRawTemplate } from '../template.js';
 
 function buildConfig() {
   return {
@@ -76,6 +76,55 @@ describe('getBridgeTemplate', () => {
   it('preserves the standard template routing rules', () => {
     const config = getBridgeTemplate(buildConfig());
 
+    const blockRule = config.routing.rules.find(
+      (r) => 'protocol' in r && r.protocol?.includes('bittorrent'),
+    );
+    expect(blockRule).toBeDefined();
+  });
+});
+
+function buildRawConfig() {
+  return {
+    tag: 'AT_PRIMARY',
+    listen: '203.0.113.7',
+    shortIds: ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'],
+    privateKey: 'raw-private-key',
+    serverNames: ['at-primary.example.com'],
+  };
+}
+
+describe('getRawTemplate', () => {
+  it('configures the inbound with the given tag and listen address', () => {
+    const config = getRawTemplate(buildRawConfig());
+
+    expect(config.inbounds[0].tag).toBe('AT_PRIMARY');
+    expect(config.inbounds[0].listen).toBe('203.0.113.7');
+    expect(config.inbounds[0].protocol).toBe('vless');
+  });
+
+  it('uses a raw network with reality security and no grpcSettings', () => {
+    const config = getRawTemplate(buildRawConfig());
+
+    const streamSettings = config.inbounds[0].streamSettings;
+    expect(streamSettings.network).toBe('raw');
+    expect(streamSettings.security).toBe('reality');
+    expect(streamSettings).not.toHaveProperty('grpcSettings');
+  });
+
+  it('passes through the generated reality settings', () => {
+    const config = getRawTemplate(buildRawConfig());
+
+    const realitySettings = config.inbounds[0].streamSettings.realitySettings;
+    expect(realitySettings.shortIds).toEqual(['aaaaaaaa', 'bbbbbbbb', 'cccccccc']);
+    expect(realitySettings.privateKey).toBe('raw-private-key');
+    expect(realitySettings.serverNames).toEqual(['at-primary.example.com']);
+  });
+
+  it('preserves the standard outbounds and routing rules', () => {
+    const config = getRawTemplate(buildRawConfig());
+
+    expect(config.outbounds.find((o) => o.tag === 'DIRECT')).toBeDefined();
+    expect(config.outbounds.find((o) => o.tag === 'BLOCK')).toBeDefined();
     const blockRule = config.routing.rules.find(
       (r) => 'protocol' in r && r.protocol?.includes('bittorrent'),
     );

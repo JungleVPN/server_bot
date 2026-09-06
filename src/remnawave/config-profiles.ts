@@ -5,14 +5,22 @@ import {
   GetConfigProfilesCommand,
   GetInboundsByProfileUuidCommand,
 } from '@remnawave/backend-contract';
-import { getBridgeTemplate, getTemplate, getVirtualTemplate } from '../profile-config/template.js';
+import {
+  getBridgeTemplate,
+  getRawTemplate,
+  getTemplate,
+  getVirtualTemplate,
+} from '../profile-config/template.js';
 import { derivePublicKey } from '../profile-config/x25519.js';
 import type { HttpClient } from './http.js';
+
+type ProfileTransport = 'grpc' | 'raw';
 
 type CreateFromTemplateParams = {
   profileName: string;
   nodeAddress: string;
   serverNames: string[];
+  transport?: ProfileTransport;
 };
 
 type EnsureBridgeProfileParams = {
@@ -80,7 +88,7 @@ export function createConfigProfilesApi(http: HttpClient): ConfigProfilesApi {
       return CreateConfigProfileCommand.ResponseSchema.parse(data).response;
     },
 
-    createFromTemplate: async ({ profileName, nodeAddress, serverNames }) => {
+    createFromTemplate: async ({ profileName, nodeAddress, serverNames, transport = 'grpc' }) => {
       const listData = await http.get(GetConfigProfilesCommand.url);
       const { configProfiles } = GetConfigProfilesCommand.ResponseSchema.parse(listData).response;
       const existing = configProfiles.find(
@@ -92,7 +100,8 @@ export function createConfigProfilesApi(http: HttpClient): ConfigProfilesApi {
       const { keypairs } = GenerateX25519Command.ResponseSchema.parse(keysData).response;
       const { privateKey } = keypairs[0];
 
-      const config = getTemplate({
+      const buildTemplate = transport === 'raw' ? getRawTemplate : getTemplate;
+      const config = buildTemplate({
         tag: profileName,
         listen: nodeAddress,
         shortIds: generateShortIds(3),

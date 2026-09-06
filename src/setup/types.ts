@@ -20,8 +20,11 @@ export type NodeConfig = {
   type: NodeType;
 };
 
+export type ProfileTransport = 'grpc' | 'raw';
+
 export type ConfigProfileConfig = {
   name: string;
+  transport?: ProfileTransport;
 };
 
 export type HostConfig = {
@@ -62,6 +65,7 @@ export type WizardStep =
   | 'node_port'
   | 'node_country'
   | 'node_type'
+  | 'node_transport'
   | 'host_more'
   | 'complete';
 

@@ -114,7 +114,7 @@ export function buildFinalConfig(session: WizardSession): SetupConfig | null {
       countryCode: node.countryCode,
       type: node.type,
     },
-    configProfile: { name: configProfile.name },
+    configProfile: { name: configProfile.name, transport: configProfile.transport },
     hosts,
     squads,
     serviceUser: serviceUser.create
@@ -148,7 +148,7 @@ export function buildPanelConfig(session: WizardSession): PanelSetupConfig | nul
       countryCode: node.countryCode,
       type: node.type,
     },
-    configProfile: { name: configProfile.name },
+    configProfile: { name: configProfile.name, transport: configProfile.transport },
     hosts,
   };
 }

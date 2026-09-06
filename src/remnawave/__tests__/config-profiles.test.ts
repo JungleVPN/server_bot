@@ -192,6 +192,34 @@ describe('createConfigProfilesApi', () => {
       expect(result.uuid).toBe(existing.uuid);
     });
 
+    it('defaults to the grpc transport', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.createFromTemplate(templateInput);
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const inbounds = config.inbounds as Array<Record<string, unknown>>;
+      const streamSettings = inbounds[0].streamSettings as Record<string, unknown>;
+      expect(streamSettings.network).toBe('grpc');
+      expect(streamSettings).toHaveProperty('grpcSettings');
+    });
+
+    it('uses the raw reality transport when transport is "raw"', async () => {
+      const http = makeHttp();
+      const api = createConfigProfilesApi(http);
+
+      await api.createFromTemplate({ ...templateInput, transport: 'raw' });
+
+      const [, body] = vi.mocked(http.post).mock.calls[0] as [string, Record<string, unknown>];
+      const config = body.config as Record<string, unknown>;
+      const inbounds = config.inbounds as Array<Record<string, unknown>>;
+      const streamSettings = inbounds[0].streamSettings as Record<string, unknown>;
+      expect(streamSettings.network).toBe('raw');
+      expect(streamSettings).not.toHaveProperty('grpcSettings');
+    });
+
     it('matches existing profile name case-insensitively', async () => {
       const existing: Record<string, unknown> = { ...makeProfileRaw(), name: 'MY-PROFILE' };
       const http = makeHttpClient({

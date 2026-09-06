@@ -71,7 +71,7 @@ vi.mock('../../remnawave/client.js', () => ({
     },
     internalSquads: { getInboundUuids: vi.fn(), updateInbounds: vi.fn() },
     users: {
-      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RURU' }),
+      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RU_RU' }),
     },
   })),
 }));

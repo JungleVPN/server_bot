@@ -157,7 +157,7 @@ describe('node_type step', () => {
         configProfile: { name: 'DE_PRIMARY' },
       }),
     );
-    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'node_transport');
   });
 
   it('wz:fallback and wz:bridge use the matching role suffix and store the role', async () => {
@@ -338,6 +338,48 @@ describe('node_type step', () => {
         node: expect.objectContaining({ name: 'DE_PRIMARY' }),
         configProfile: { name: 'DE_PRIMARY' },
       }),
+    );
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'node_transport');
+  });
+});
+
+describe('node_transport step', () => {
+  function makeTransportSession() {
+    return makeSession({
+      step: 'node_transport',
+      config: {
+        ssh: { host: '1.2.3.4', port: 22, username: 'root', password: 's3cr3t' },
+        panel: { url: 'http://panel.local', apiToken: 'tok' },
+        node: { address: '1.2.3.4', port: 2222, countryCode: 'DE', name: 'DE_PRIMARY' },
+        configProfile: { name: 'DE_PRIMARY' },
+        hosts: [],
+        squads: [],
+      },
+    });
+  }
+
+  it('wz:grpc stores the grpc transport and advances to host_more', async () => {
+    mockGetSession.mockReturnValue(makeTransportSession());
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:grpc');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({ configProfile: expect.objectContaining({ transport: 'grpc' }) }),
+    );
+    expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
+  });
+
+  it('wz:raw stores the raw transport and advances to host_more', async () => {
+    mockGetSession.mockReturnValue(makeTransportSession());
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:raw');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({ configProfile: expect.objectContaining({ transport: 'raw' }) }),
     );
     expect(mockAdvanceStep).toHaveBeenCalledWith(USER_ID, 'host_more');
   });
