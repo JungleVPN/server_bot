@@ -9,6 +9,6 @@ export type DnsRecordInput = {
 };
 
 export type EnsureDnsRecordResult =
-  | { status: 'created' }
-  | { status: 'skipped'; existingContent: string }
+  | { status: 'created'; name: string }
+  | { status: 'skipped'; existingContent: string; name: string }
   | { status: 'error'; error: string };

@@ -3,6 +3,12 @@ import type { CloudflareConfig, DnsRecordInput, EnsureDnsRecordResult } from './
 
 const DEFAULT_TTL = 60;
 
+function suffixedName(name: string, count: number): string {
+  if (count === 1) return name;
+  const [label, ...rest] = name.split('.');
+  return [`${label}-${count}`, ...rest].join('.');
+}
+
 export async function ensureDnsRecord(
   config: CloudflareConfig,
   record: DnsRecordInput,
@@ -16,27 +22,31 @@ export async function ensureDnsRecord(
       return { status: 'error', error: `No Cloudflare zone found for "${config.zoneName}"` };
     }
 
-    const page = await client.dns.records.list({
-      zone_id: zone.id,
-      type: 'A',
-      name: { exact: record.name },
-    });
+    for (let count = 1; ; count++) {
+      const name = suffixedName(record.name, count);
+      const page = await client.dns.records.list({
+        zone_id: zone.id,
+        type: 'A',
+        name: { exact: name },
+      });
 
-    const existing = page.result[0];
-    if (existing) {
-      return { status: 'skipped', existingContent: existing.content ?? '' };
+      const existing = page.result[0];
+      if (existing?.content === record.content) {
+        return { status: 'skipped', existingContent: existing.content, name };
+      }
+      if (existing) continue;
+
+      await client.dns.records.create({
+        zone_id: zone.id,
+        type: 'A',
+        name,
+        content: record.content,
+        ttl: DEFAULT_TTL,
+        proxied: false,
+      });
+
+      return { status: 'created', name };
     }
-
-    await client.dns.records.create({
-      zone_id: zone.id,
-      type: 'A',
-      name: record.name,
-      content: record.content,
-      ttl: DEFAULT_TTL,
-      proxied: false,
-    });
-
-    return { status: 'created' };
   } catch (err) {
     if (err instanceof APIError) {
       return { status: 'error', error: err.errors[0]?.message ?? err.message };

@@ -22,6 +22,15 @@ export type NodesApi = {
   restart(uuid: string): Promise<void>;
 };
 
+function freeNodeName(base: string, existingNames: readonly string[]): string {
+  const taken = new Set(existingNames.map((name) => name.toUpperCase()));
+  if (!taken.has(base.toUpperCase())) return base;
+
+  let count = 2;
+  while (taken.has(`${base}-${count}`.toUpperCase())) count++;
+  return `${base}-${count}`;
+}
+
 export function createNodesApi(http: HttpClient): NodesApi {
   return {
     create: async (request) => {
@@ -36,7 +45,11 @@ export function createNodesApi(http: HttpClient): NodesApi {
       );
       if (existing) return existing;
 
-      const created = await http.post(CreateNodeCommand.url, request);
+      const name = freeNodeName(
+        request.name,
+        nodes.map((n) => n.name),
+      );
+      const created = await http.post(CreateNodeCommand.url, { ...request, name });
       return CreateNodeCommand.ResponseSchema.parse(created).response;
     },
     list: async () => {

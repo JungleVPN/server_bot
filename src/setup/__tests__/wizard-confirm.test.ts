@@ -32,6 +32,8 @@ vi.mock('../state.js', () => ({
   clearConfirmProgress: vi.fn(),
 }));
 
+vi.mock('../../cloudflare/dns.js', () => ({ ensureDnsRecord: vi.fn() }));
+
 vi.mock('../../bot-config/store.js', () => ({
   getBotConfig: vi.fn(() => ({
     ssh: { port: 22, username: 'root', newPort: 1702 },
@@ -110,6 +112,8 @@ vi.mock('../../server-scripts/jungle-setup.js', () => ({
   runJungleSetup: vi.fn().mockResolvedValue({ success: true, newSshPort: 1702 }),
 }));
 
+import { getBotConfig } from '../../bot-config/store.js';
+import { ensureDnsRecord } from '../../cloudflare/dns.js';
 import { installRemnawaveNode } from '../../node-install/install.js';
 import { createRemnawaveClient } from '../../remnawave/client.js';
 import { runJungleSetup } from '../../server-scripts/jungle-setup.js';
@@ -132,6 +136,9 @@ const mockBuildFinalConfig = vi.mocked(buildFinalConfig);
 const mockRunJungleSetup = vi.mocked(runJungleSetup);
 const mockHasJungleSetupRun = vi.mocked(hasJungleSetupRun);
 const mockMarkJungleSetupRun = vi.mocked(markJungleSetupRun);
+
+const mockGetBotConfig = vi.mocked(getBotConfig);
+const mockEnsureDnsRecord = vi.mocked(ensureDnsRecord);
 
 const USER_ID = 42;
 
@@ -574,6 +581,18 @@ describe('wz:confirm — profile configuration', () => {
 
     expect(replies.some((r) => r.includes('Keygen unavailable'))).toBe(true);
   });
+
+  it('keeps error replies within the Telegram message limit', async () => {
+    const client = mockCreateRemnawaveClient({ baseUrl: '', apiToken: '' });
+    vi.mocked(client.configProfiles.createFromTemplate).mockRejectedValue(
+      new Error('x'.repeat(10_000)),
+    );
+    mockCreateRemnawaveClient.mockReturnValueOnce(client);
+    const replies: string[] = [];
+    await handleWizardCallback(makeCtx(replies) as never, 'wz:confirm');
+
+    expect(replies.every((r) => r.length <= 4096)).toBe(true);
+  });
 });
 
 describe('wz:confirm — host configuration', () => {
@@ -963,5 +982,57 @@ describe('wz:confirm — full setup', () => {
     expect(mockEnsureNode).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'node-1', address: '1.2.3.4', port: 2222 }),
     );
+  });
+});
+
+describe('wz:confirm — DNS name collision', () => {
+  function withCloudflareAndHost() {
+    mockGetBotConfig.mockReturnValue({
+      ssh: { port: 22, username: 'root', newPort: 1702 },
+      panel: { url: 'http://panel.local', apiToken: '' },
+      node: { port: 2222 },
+      cloudflare: { apiToken: 'cf-token', zoneName: 'junglenode.win' },
+    } as never);
+    mockBuildFinalConfig.mockReturnValueOnce({
+      ...makeSetupConfig(),
+      hosts: [{ remark: 'NL_FALLBACK', address: 'nl-fallback.junglenode.win' }],
+    });
+    mockEnsureDnsRecord.mockResolvedValue({
+      status: 'created',
+      name: 'nl-fallback-2.junglenode.win',
+    });
+  }
+
+  it('creates the panel host with the suffixed domain returned by DNS setup', async () => {
+    withCloudflareAndHost();
+    await handleWizardCallback(makeCtx() as never, 'wz:confirm');
+
+    const client = mockCreateRemnawaveClient.mock.results[0]?.value;
+    expect(client.hosts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: 'nl-fallback-2.junglenode.win',
+        sni: 'nl-fallback-2.junglenode.win',
+      }),
+    );
+  });
+
+  it('persists the suffixed domain so a retry reuses it', async () => {
+    withCloudflareAndHost();
+    await handleWizardCallback(makeCtx() as never, 'wz:confirm');
+
+    expect(saveConfirmedConfig).toHaveBeenLastCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        hosts: [{ remark: 'NL_FALLBACK', address: 'nl-fallback-2.junglenode.win' }],
+      }),
+    );
+  });
+
+  it('tells the user the domain was renamed because the original was taken', async () => {
+    withCloudflareAndHost();
+    const replies: string[] = [];
+    await handleWizardCallback(makeCtx(replies) as never, 'wz:confirm');
+
+    expect(replies.join('\n')).toContain('nl-fallback-2.junglenode.win');
   });
 });

@@ -325,6 +325,40 @@ describe('node_type step', () => {
     );
   });
 
+  it('still avoids taken names when only the hosts listing fails', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockResolvedValue([{ name: 'DE_FALLBACK' }]);
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_FALLBACK' }]);
+    mockHostsList.mockRejectedValue(new Error('invalid host schema'));
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:fallback');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_FALLBACK_2' }),
+        configProfile: { name: 'DE_FALLBACK_2' },
+      }),
+    );
+  });
+
+  it('still detects an existing primary when only the nodes listing fails', async () => {
+    mockGetSession.mockReturnValue(makeTypeSession());
+    mockNodesList.mockRejectedValue(new Error('panel hiccup'));
+    mockConfigProfilesListAll.mockResolvedValue([{ name: 'DE_PRIMARY' }]);
+    const ctx = makeCtx();
+
+    await handleWizardCallback(ctx as never, 'wz:primary');
+
+    expect(mockPatchConfig).toHaveBeenCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        node: expect.objectContaining({ name: 'DE_FALLBACK', type: 'FALLBACK' }),
+      }),
+    );
+  });
+
   it('falls back to the base name when listing existing nodes fails', async () => {
     mockGetSession.mockReturnValue(makeTypeSession());
     mockNodesList.mockRejectedValue(new Error('panel unreachable'));

@@ -64,7 +64,7 @@ describe('ensureDnsRecord — no existing record', () => {
       content: '1.2.3.4',
     });
 
-    expect(result).toEqual({ status: 'created' });
+    expect(result).toEqual({ status: 'created', name: 'sub.junglenode.win' });
     expect(createMock).toHaveBeenCalledWith({
       zone_id: 'test-zone',
       type: 'A',
@@ -90,15 +90,81 @@ describe('ensureDnsRecord — no existing record', () => {
 });
 
 describe('ensureDnsRecord — record already exists', () => {
-  it('skips creation and reports the existing record', async () => {
-    listMock.mockResolvedValue({ result: [{ id: 'existing-record', content: '9.9.9.9' }] });
+  it('skips creation when the existing record already points at the same IP', async () => {
+    listMock.mockResolvedValue({ result: [{ id: 'existing-record', content: '1.2.3.4' }] });
 
     const result = await ensureDnsRecord(config, {
       name: 'sub.junglenode.win',
       content: '1.2.3.4',
     });
 
-    expect(result).toEqual({ status: 'skipped', existingContent: '9.9.9.9' });
+    expect(result).toEqual({
+      status: 'skipped',
+      existingContent: '1.2.3.4',
+      name: 'sub.junglenode.win',
+    });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('creates a "-2" suffixed record when the name is taken by another IP', async () => {
+    listMock.mockImplementation(({ name }: { name: { exact: string } }) =>
+      Promise.resolve({
+        result:
+          name.exact === 'nl-fallback.junglenode.win' ? [{ id: 'r1', content: '9.9.9.9' }] : [],
+      }),
+    );
+    createMock.mockResolvedValue({ id: 'new-record' });
+
+    const result = await ensureDnsRecord(config, {
+      name: 'nl-fallback.junglenode.win',
+      content: '1.2.3.4',
+    });
+
+    expect(result).toEqual({ status: 'created', name: 'nl-fallback-2.junglenode.win' });
+    expect(createMock).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'nl-fallback-2.junglenode.win', content: '1.2.3.4' }),
+    );
+  });
+
+  it('increments the suffix until a free name is found', async () => {
+    const taken = ['nl-fallback.junglenode.win', 'nl-fallback-2.junglenode.win'];
+    listMock.mockImplementation(({ name }: { name: { exact: string } }) =>
+      Promise.resolve({
+        result: taken.includes(name.exact) ? [{ id: 'r', content: '9.9.9.9' }] : [],
+      }),
+    );
+    createMock.mockResolvedValue({ id: 'new-record' });
+
+    const result = await ensureDnsRecord(config, {
+      name: 'nl-fallback.junglenode.win',
+      content: '1.2.3.4',
+    });
+
+    expect(result).toEqual({ status: 'created', name: 'nl-fallback-3.junglenode.win' });
+  });
+
+  it('reuses a suffixed record that already points at the same IP', async () => {
+    listMock.mockImplementation(({ name }: { name: { exact: string } }) =>
+      Promise.resolve({
+        result:
+          name.exact === 'nl-fallback.junglenode.win'
+            ? [{ id: 'r1', content: '9.9.9.9' }]
+            : name.exact === 'nl-fallback-2.junglenode.win'
+              ? [{ id: 'r2', content: '1.2.3.4' }]
+              : [],
+      }),
+    );
+
+    const result = await ensureDnsRecord(config, {
+      name: 'nl-fallback.junglenode.win',
+      content: '1.2.3.4',
+    });
+
+    expect(result).toEqual({
+      status: 'skipped',
+      existingContent: '1.2.3.4',
+      name: 'nl-fallback-2.junglenode.win',
+    });
     expect(createMock).not.toHaveBeenCalled();
   });
 });

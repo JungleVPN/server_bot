@@ -151,6 +151,42 @@ describe('createNodesApi', () => {
       expect(result.uuid).toBe(makeNodeRaw().uuid);
     });
 
+    it('appends "-2" to the name when another node already uses it', async () => {
+      const taken = { ...makeNodeRaw(), name: 'test-node', address: '9.9.9.9' };
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({ response: [taken] }),
+        post: vi.fn().mockResolvedValue({ response: makeNodeRaw() }),
+      });
+      const api = createNodesApi(http);
+
+      await api.ensureNode(makeCreateRequest());
+
+      expect(http.post).toHaveBeenCalledWith(CreateNodeCommand.url, {
+        ...makeCreateRequest(),
+        name: 'test-node-2',
+      });
+    });
+
+    it('increments the name suffix case-insensitively until it is free', async () => {
+      const http = makeHttpClient({
+        get: vi.fn().mockResolvedValue({
+          response: [
+            { ...makeNodeRaw(), name: 'TEST-NODE', address: '9.9.9.9' },
+            { ...makeNodeRaw(), name: 'test-node-2', address: '8.8.8.8' },
+          ],
+        }),
+        post: vi.fn().mockResolvedValue({ response: makeNodeRaw() }),
+      });
+      const api = createNodesApi(http);
+
+      await api.ensureNode(makeCreateRequest());
+
+      expect(http.post).toHaveBeenCalledWith(
+        CreateNodeCommand.url,
+        expect.objectContaining({ name: 'test-node-3' }),
+      );
+    });
+
     it('propagates http errors from list', async () => {
       const http = makeHttpClient({
         get: vi.fn().mockRejectedValue(new Error('API error')),

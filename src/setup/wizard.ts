@@ -10,6 +10,7 @@ import { installSelfsteal } from '../selfsteal-install/install.js';
 import { runJungleSetup } from '../server-scripts/jungle-setup.js';
 import { connectSsh } from '../ssh/client.js';
 import { copyMasterKey } from '../ssh/copy-master-key.js';
+import { fitTelegramMessage } from '../telegram/message-length.js';
 import { getXrayBalancerTemplate } from '../xray-template/balancer-template.js';
 import {
   buildHostAddress,
@@ -46,6 +47,7 @@ const SELFSTEAL_PORT = 9443;
 
 const BRIDGE_SERVICE_USER_EXPIRE_AT = new Date('2099-12-31T23:59:59.000Z');
 const BRIDGE_SERVICE_USER_HWID_DEVICE_LIMIT = 0;
+const BRIDGE_SERVICE_USER_TAG = 'SERVICE';
 const BRIDGE_SERVICE_USER_INTERNAL_SQUADS = [
   '6f40164a-51d0-432a-8fa3-3e1311e13757',
   'a81873ad-d9ed-492d-adee-1fa5a25263a7',
@@ -500,16 +502,21 @@ async function handleNodeType(
 
   try {
     const remnawave = createRemnawaveClient({ baseUrl: panel.url, apiToken: panel.apiToken });
-    const [existingNodes, existingProfiles, existingHosts] = await Promise.all([
+    const [nodesResult, profilesResult, hostsResult] = await Promise.allSettled([
       remnawave.nodes.list(),
       remnawave.configProfiles.listAll(),
       remnawave.hosts.list(),
     ]);
+    [nodesResult, profilesResult, hostsResult]
+      .filter((result) => result.status === 'rejected')
+      .forEach((result) =>
+        console.error('[handleNodeType] failed to list existing names:', result.reason),
+      );
 
     const takenNames = [
-      ...existingNodes.map((n) => n.name),
-      ...existingProfiles.map((p) => p.name),
-      ...existingHosts.map((h) => h.remark),
+      ...(nodesResult.status === 'fulfilled' ? nodesResult.value.map((n) => n.name) : []),
+      ...(profilesResult.status === 'fulfilled' ? profilesResult.value.map((p) => p.name) : []),
+      ...(hostsResult.status === 'fulfilled' ? hostsResult.value.map((h) => h.remark) : []),
     ];
 
     if (nodeType === 'PRIMARY' && hasPrimary(countryCode, takenNames)) {
@@ -617,6 +624,7 @@ async function runPanelSetup(
         expireAt: BRIDGE_SERVICE_USER_EXPIRE_AT,
         hwidDeviceLimit: BRIDGE_SERVICE_USER_HWID_DEVICE_LIMIT,
         activeInternalSquads: BRIDGE_SERVICE_USER_INTERNAL_SQUADS,
+        tag: BRIDGE_SERVICE_USER_TAG,
       });
       await reply(`✅ <b>Service user ready:</b> <code>${serviceUserUsername}</code>`);
     } catch (err) {
@@ -821,7 +829,7 @@ async function runPanelSetup(
 
 async function handleRemnaConfirm(config: PanelSetupConfig, ctx: Context): Promise<void> {
   const reply: Reply = async (msg) => {
-    await ctx.reply(msg, { parse_mode: 'HTML' });
+    await ctx.reply(fitTelegramMessage(msg), { parse_mode: 'HTML' });
   };
 
   const remnawave = createRemnawaveClient({
@@ -848,53 +856,84 @@ async function handleRemnaConfirm(config: PanelSetupConfig, ctx: Context): Promi
   });
 }
 
-async function handleConfirm(userId: number, config: SetupConfig, ctx: Context): Promise<void> {
+async function runDnsPhase(
+  userId: number,
+  config: SetupConfig,
+  reply: Reply,
+): Promise<SetupConfig> {
+  const selfstealDomain = config.hosts[0]?.address;
+  const { cloudflare } = getBotConfig();
+  if (!selfstealDomain) {
+    markPhaseComplete(userId, 'dns');
+    return config;
+  }
+  if (!cloudflare.apiToken || !cloudflare.zoneName) {
+    await reply(
+      'ℹ️ Cloudflare credentials not configured (CF_API_TOKEN / CF_ZONE_NAME) — skipping automatic DNS setup.',
+    );
+    markPhaseComplete(userId, 'dns');
+    return config;
+  }
+
+  await reply(`🌐 <b>Configuring DNS for <code>${selfstealDomain}</code>…</b>`);
+  const dnsResult = await ensureDnsRecord(
+    { apiToken: cloudflare.apiToken, zoneName: cloudflare.zoneName },
+    { name: selfstealDomain, content: config.ssh.host },
+  );
+
+  if (dnsResult.status === 'error') {
+    await reply(`⚠️ <b>DNS setup failed:</b> ${dnsResult.error}\n\nContinuing with installation.`);
+    markPhaseComplete(userId, 'dns');
+    return config;
+  }
+
+  if (dnsResult.name !== selfstealDomain) {
+    await reply(
+      `ℹ️ <code>${selfstealDomain}</code> is already taken by another IP — using <code>${dnsResult.name}</code> instead.`,
+    );
+  }
+  await reply(
+    dnsResult.status === 'created'
+      ? `✅ DNS A record created: <code>${dnsResult.name}</code> → <code>${config.ssh.host}</code>`
+      : `ℹ️ DNS record <code>${dnsResult.name}</code> already points to <code>${dnsResult.existingContent}</code> — skipping and continuing.`,
+  );
+
+  const updated: SetupConfig = {
+    ...config,
+    hosts: config.hosts.map((host, index) =>
+      index === 0 ? { ...host, address: dnsResult.name } : host,
+    ),
+  };
+  saveConfirmedConfig(userId, updated);
+  markPhaseComplete(userId, 'dns');
+  return updated;
+}
+
+async function handleConfirm(
+  userId: number,
+  confirmedConfig: SetupConfig,
+  ctx: Context,
+): Promise<void> {
   const reply: Reply = async (msg) => {
-    await ctx.reply(msg, { parse_mode: 'HTML' });
+    await ctx.reply(fitTelegramMessage(msg), { parse_mode: 'HTML' });
   };
 
   const retryKeyboard = new InlineKeyboard().text('🔁 Retry', 'wz:retry');
   const replyWithRetry = async (msg: string) => {
-    await ctx.reply(msg, { parse_mode: 'HTML', reply_markup: retryKeyboard });
+    await ctx.reply(fitTelegramMessage(msg), { parse_mode: 'HTML', reply_markup: retryKeyboard });
   };
 
   const remnawave = createRemnawaveClient({
-    baseUrl: config.panel.url,
-    apiToken: config.panel.apiToken,
+    baseUrl: confirmedConfig.panel.url,
+    apiToken: confirmedConfig.panel.apiToken,
   });
 
   // ── Phase 0: DNS (must land before any server installation begins) ────────
 
-  if (process.env.NODE_ENV !== 'development' && !isPhaseComplete(userId, 'dns')) {
-    const selfstealDomain = config.hosts[0]?.address;
-    const { cloudflare } = getBotConfig();
-    if (selfstealDomain && cloudflare.apiToken && cloudflare.zoneName) {
-      await reply(`🌐 <b>Configuring DNS for <code>${selfstealDomain}</code>…</b>`);
-      const dnsResult = await ensureDnsRecord(
-        { apiToken: cloudflare.apiToken, zoneName: cloudflare.zoneName },
-        { name: selfstealDomain, content: config.ssh.host },
-      );
-
-      if (dnsResult.status === 'created') {
-        await reply(
-          `✅ DNS A record created: <code>${selfstealDomain}</code> → <code>${config.ssh.host}</code>`,
-        );
-      } else if (dnsResult.status === 'skipped') {
-        await reply(
-          `ℹ️ DNS record for <code>${selfstealDomain}</code> already exists (→ <code>${dnsResult.existingContent}</code>) — skipping and continuing.`,
-        );
-      } else {
-        await reply(
-          `⚠️ <b>DNS setup failed:</b> ${dnsResult.error}\n\nContinuing with installation.`,
-        );
-      }
-    } else if (selfstealDomain) {
-      await reply(
-        'ℹ️ Cloudflare credentials not configured (CF_API_TOKEN / CF_ZONE_NAME) — skipping automatic DNS setup.',
-      );
-    }
-    markPhaseComplete(userId, 'dns');
-  }
+  const config =
+    process.env.NODE_ENV !== 'development' && !isPhaseComplete(userId, 'dns')
+      ? await runDnsPhase(userId, confirmedConfig, reply)
+      : confirmedConfig;
 
   if (process.env.NODE_ENV === 'development') {
     await reply('🔧 <b>Dev mode — skipping SSH, key copy, and node installation.</b>');
