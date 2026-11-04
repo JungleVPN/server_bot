@@ -54,6 +54,13 @@ export type SetupConfig = PanelSetupConfig & {
   serviceUser: ServiceUserConfig;
 };
 
+export type ServerSetupConfig = {
+  ssh: SshConfig;
+  panel: PanelConfig;
+  nodePort: number;
+  selfstealDomain: string;
+};
+
 export type WizardStep =
   | 'ssh_host'
   | 'ssh_port'
@@ -67,6 +74,7 @@ export type WizardStep =
   | 'node_type'
   | 'node_transport'
   | 'host_more'
+  | 'selfsteal_domain'
   | 'complete';
 
 export type WizardConfig = {
@@ -77,9 +85,10 @@ export type WizardConfig = {
   hosts: HostConfig[];
   squads: SquadConfig[];
   serviceUser?: Partial<ServiceUserConfig>;
+  selfstealDomain?: string;
 };
 
-export type WizardMode = 'full' | 'remna';
+export type WizardMode = 'full' | 'remna' | 'server';
 
 export type WizardSession = {
   mode: WizardMode;

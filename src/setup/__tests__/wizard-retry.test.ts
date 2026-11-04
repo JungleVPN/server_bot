@@ -22,6 +22,7 @@ vi.mock('../state.js', () => ({
   saveConfirmedConfig: vi.fn(),
   getConfirmedConfig: vi.fn(),
   getConfirmedPanelConfig: vi.fn(),
+  getConfirmedServerConfig: vi.fn(),
   patchConfig: vi.fn(),
   advanceStep: vi.fn(),
   hasJungleSetupRun: vi.fn(),

@@ -6,6 +6,7 @@ describe('command menu', () => {
     expect(commandMenu.map((entry) => entry.command)).toEqual([
       'full',
       'remna',
+      'server',
       'cancel',
       'config',
     ]);

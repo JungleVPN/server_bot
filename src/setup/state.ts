@@ -2,6 +2,7 @@ import type {
   ConfirmPhase,
   ConfirmProgress,
   PanelSetupConfig,
+  ServerSetupConfig,
   SetupConfig,
   WizardConfig,
   WizardMode,
@@ -12,6 +13,7 @@ import type {
 const activeSessions = new Map<number, WizardSession>();
 const confirmedConfigs = new Map<number, SetupConfig>();
 const confirmedPanelConfigs = new Map<number, PanelSetupConfig>();
+const confirmedServerConfigs = new Map<number, ServerSetupConfig>();
 const confirmProgress = new Map<number, ConfirmProgress>();
 const jungleSetupHosts = new Set<string>();
 
@@ -50,6 +52,14 @@ export function saveConfirmedPanelConfig(userId: number, config: PanelSetupConfi
 
 export function getConfirmedPanelConfig(userId: number): PanelSetupConfig | undefined {
   return confirmedPanelConfigs.get(userId);
+}
+
+export function saveConfirmedServerConfig(userId: number, config: ServerSetupConfig): void {
+  confirmedServerConfigs.set(userId, config);
+}
+
+export function getConfirmedServerConfig(userId: number): ServerSetupConfig | undefined {
+  return confirmedServerConfigs.get(userId);
 }
 
 export function saveConfirmedConfig(userId: number, config: SetupConfig): void {
@@ -150,5 +160,29 @@ export function buildPanelConfig(session: WizardSession): PanelSetupConfig | nul
     },
     configProfile: { name: configProfile.name, transport: configProfile.transport },
     hosts,
+  };
+}
+
+export function buildServerConfig(session: WizardSession): ServerSetupConfig | null {
+  const { ssh, panel, node, selfstealDomain } = session.config;
+
+  if (
+    !ssh?.host ||
+    ssh.port == null ||
+    !ssh.username ||
+    !ssh.password ||
+    !panel?.url ||
+    !panel.apiToken ||
+    node?.port == null ||
+    !selfstealDomain
+  ) {
+    return null;
+  }
+
+  return {
+    ssh: { host: ssh.host, port: ssh.port, username: ssh.username, password: ssh.password },
+    panel: { url: panel.url, apiToken: panel.apiToken },
+    nodePort: node.port,
+    selfstealDomain,
   };
 }

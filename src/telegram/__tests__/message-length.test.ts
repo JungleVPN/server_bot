@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TELEGRAM_MESSAGE_LIMIT, fitTelegramMessage } from '../message-length.js';
+import { fitTelegramMessage, TELEGRAM_MESSAGE_LIMIT } from '../message-length.js';
 
 describe('fitTelegramMessage', () => {
   it('returns short messages unchanged', () => {

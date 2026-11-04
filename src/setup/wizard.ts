@@ -22,10 +22,12 @@ import {
   advanceStep,
   buildFinalConfig,
   buildPanelConfig,
+  buildServerConfig,
   clearConfirmProgress,
   clearSession,
   getConfirmedConfig,
   getConfirmedPanelConfig,
+  getConfirmedServerConfig,
   getSession,
   hasJungleSetupRun,
   isPhaseComplete,
@@ -34,12 +36,15 @@ import {
   patchConfig,
   saveConfirmedConfig,
   saveConfirmedPanelConfig,
+  saveConfirmedServerConfig,
 } from './state.js';
 import type {
   HostConfig,
   PanelSetupConfig,
   ProfileTransport,
+  ServerSetupConfig,
   SetupConfig,
+  SshConfig,
   WizardSession,
 } from './types.js';
 
@@ -63,6 +68,10 @@ function isValidHost(value: string): boolean {
 function hasPrimary(countryCode: string, names: readonly string[]): boolean {
   const prefix = `${countryCode}_PRIMARY`.toUpperCase();
   return names.some((name) => name.toUpperCase().startsWith(prefix));
+}
+
+function isValidDomain(value: string): boolean {
+  return /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(value);
 }
 
 function isValidCountryCode(value: string): boolean {
@@ -150,6 +159,15 @@ async function sendNodeTransportPrompt(ctx: Context): Promise<void> {
   );
 }
 
+async function sendSelfstealDomainPrompt(ctx: Context): Promise<void> {
+  await sendPrompt(
+    ctx,
+    '🕵️ <b>Selfsteal domain</b>\n\n' +
+      'Enter the full domain Caddy will mask as (e.g. <code>nl-fallback.example.com</code>).\n\n' +
+      '<i>A DNS A record pointing at this server will be created for it.</i>',
+  );
+}
+
 async function sendHostMorePrompt(ctx: Context): Promise<void> {
   const kb = new InlineKeyboard().text('Add another host', 'wz:yes').text('Done', 'wz:no');
   await sendPrompt(ctx, '🌐 <b>Hosts</b>\n\nAdd another host?', kb);
@@ -189,8 +207,33 @@ function buildRemnaSummary(session: WizardSession): string {
   );
 }
 
+function buildSshSummary(ssh: WizardSession['config']['ssh']): string {
+  return (
+    '<b>🖥️ SSH Connection</b>\n' +
+    `  Host: <code>${ssh?.host ?? '—'}</code>\n` +
+    `  Port: <code>${ssh?.port ?? '—'}</code>\n` +
+    `  User: <code>${ssh?.username ?? '—'}</code>\n` +
+    `  Pass: <code>${mask(ssh?.password)}</code>`
+  );
+}
+
+function buildServerSummary(session: WizardSession): string {
+  const { ssh, node, selfstealDomain } = session.config;
+  return (
+    '<b>📋 Setup Summary</b>\n\n' +
+    '<i>Server-only setup — nothing will be created in the Remnawave panel.</i>\n\n' +
+    `${buildSshSummary(ssh)}\n\n` +
+    '<b>📡 Remnawave Node</b>\n' +
+    `  Port: <code>${node?.port ?? '—'}</code>\n\n` +
+    '<b>🕵️ Selfsteal</b>\n' +
+    `  Domain: <code>${selfstealDomain ?? '—'}</code>\n\n` +
+    'Confirm the setup?'
+  );
+}
+
 function buildSummary(session: WizardSession): string {
   if (session.mode === 'remna') return buildRemnaSummary(session);
+  if (session.mode === 'server') return buildServerSummary(session);
 
   const { config } = session;
   const { ssh, squads, serviceUser } = config;
@@ -200,11 +243,7 @@ function buildSummary(session: WizardSession): string {
 
   return (
     '<b>📋 Setup Summary</b>\n\n' +
-    '<b>🖥️ SSH Connection</b>\n' +
-    `  Host: <code>${ssh?.host ?? '—'}</code>\n` +
-    `  Port: <code>${ssh?.port ?? '—'}</code>\n` +
-    `  User: <code>${ssh?.username ?? '—'}</code>\n` +
-    `  Pass: <code>${mask(ssh?.password)}</code>\n\n` +
+    `${buildSshSummary(ssh)}\n\n` +
     `${buildPanelSummary(config)}\n\n` +
     `<b>👥 Squads (${squads.length})</b>\n${squadsText}\n\n` +
     '<b>👤 Service User</b>\n' +
@@ -301,6 +340,24 @@ export async function handleWizardText(ctx: Context): Promise<void> {
 
       const address = session.config.ssh?.host ?? '';
 
+      if (session.mode === 'server') {
+        patchConfig(userId, {
+          panel: {
+            url: bc.panel.url,
+            ...(bc.panel.apiToken ? { apiToken: bc.panel.apiToken } : {}),
+          },
+          node: { address, port: bc.node.port },
+        });
+        if (bc.panel.apiToken) {
+          advanceStep(userId, 'selfsteal_domain');
+          await sendSelfstealDomainPrompt(ctx);
+        } else {
+          advanceStep(userId, 'panel_token');
+          await sendPanelTokenPrompt(ctx);
+        }
+        break;
+      }
+
       if (bc.panel.apiToken) {
         patchConfig(userId, {
           panel: { url: bc.panel.url, apiToken: bc.panel.apiToken },
@@ -326,6 +383,11 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       }
       patchConfig(userId, { panel: { ...session.config.panel, apiToken: text } });
       setPanelApiToken(text);
+      if (session.mode === 'server') {
+        advanceStep(userId, 'selfsteal_domain');
+        await sendSelfstealDomainPrompt(ctx);
+        break;
+      }
       advanceStep(userId, 'node_country');
       await sendNodeCountryPrompt(ctx, session.config.node?.address ?? '');
       break;
@@ -340,6 +402,21 @@ export async function handleWizardText(ctx: Context): Promise<void> {
       patchConfig(userId, { node: { ...session.config.node, countryCode } });
       advanceStep(userId, 'node_type');
       await sendNodeTypePrompt(ctx, countryCode);
+      break;
+    }
+
+    case 'selfsteal_domain': {
+      if (!isValidDomain(text)) {
+        await ctx.reply(
+          '❌ Invalid domain. Enter a full domain, e.g. <code>nl-fallback.example.com</code>.',
+          {
+            parse_mode: 'HTML',
+          },
+        );
+        return;
+      }
+      patchConfig(userId, { selfstealDomain: text.toLowerCase() });
+      await finalizeWizard(userId, ctx);
       break;
     }
 
@@ -451,6 +528,19 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
       return;
     }
 
+    if (session.mode === 'server') {
+      const serverConfig = buildServerConfig(session);
+      if (!serverConfig) {
+        await ctx.reply('❌ Setup data is incomplete. Use /server to start again.');
+        clearSession(userId);
+        return;
+      }
+      saveConfirmedServerConfig(userId, serverConfig);
+      clearSession(userId);
+      await handleServerConfirm(userId, serverConfig, ctx);
+      return;
+    }
+
     const config = buildFinalConfig(session);
     if (!config) {
       await ctx.reply('❌ Setup data is incomplete. Use /full to start again.');
@@ -465,7 +555,7 @@ export async function handleWizardCallback(ctx: Context, data: string): Promise<
 
   if (data === 'wz:cancel') {
     clearSession(userId);
-    await ctx.reply('❌ Setup cancelled. Use /full or /remna to start again.');
+    await ctx.reply('❌ Setup cancelled. Use /full, /remna or /server to start again.');
   }
 }
 
@@ -509,7 +599,7 @@ async function handleNodeType(
     ]);
     [nodesResult, profilesResult, hostsResult]
       .filter((result) => result.status === 'rejected')
-      .forEach((result) =>
+      .map((result) =>
         console.error('[handleNodeType] failed to list existing names:', result.reason),
       );
 
@@ -856,57 +946,170 @@ async function handleRemnaConfirm(config: PanelSetupConfig, ctx: Context): Promi
   });
 }
 
+async function ensureSelfstealDns(domain: string, ip: string, reply: Reply): Promise<string> {
+  const { cloudflare } = getBotConfig();
+  if (!cloudflare.apiToken || !cloudflare.zoneName) {
+    await reply(
+      'ℹ️ Cloudflare credentials not configured (CF_API_TOKEN / CF_ZONE_NAME) — skipping automatic DNS setup.',
+    );
+    return domain;
+  }
+
+  await reply(`🌐 <b>Configuring DNS for <code>${domain}</code>…</b>`);
+  const dnsResult = await ensureDnsRecord(
+    { apiToken: cloudflare.apiToken, zoneName: cloudflare.zoneName },
+    { name: domain, content: ip },
+  );
+
+  if (dnsResult.status === 'error') {
+    await reply(`⚠️ <b>DNS setup failed:</b> ${dnsResult.error}\n\nContinuing with installation.`);
+    return domain;
+  }
+
+  if (dnsResult.name !== domain) {
+    await reply(
+      `ℹ️ <code>${domain}</code> is already taken by another IP — using <code>${dnsResult.name}</code> instead.`,
+    );
+  }
+  await reply(
+    dnsResult.status === 'created'
+      ? `✅ DNS A record created: <code>${dnsResult.name}</code> → <code>${ip}</code>`
+      : `ℹ️ DNS record <code>${dnsResult.name}</code> already points to <code>${dnsResult.existingContent}</code> — skipping and continuing.`,
+  );
+  return dnsResult.name;
+}
+
 async function runDnsPhase(
   userId: number,
   config: SetupConfig,
   reply: Reply,
 ): Promise<SetupConfig> {
   const selfstealDomain = config.hosts[0]?.address;
-  const { cloudflare } = getBotConfig();
   if (!selfstealDomain) {
     markPhaseComplete(userId, 'dns');
     return config;
   }
-  if (!cloudflare.apiToken || !cloudflare.zoneName) {
-    await reply(
-      'ℹ️ Cloudflare credentials not configured (CF_API_TOKEN / CF_ZONE_NAME) — skipping automatic DNS setup.',
-    );
-    markPhaseComplete(userId, 'dns');
-    return config;
-  }
 
-  await reply(`🌐 <b>Configuring DNS for <code>${selfstealDomain}</code>…</b>`);
-  const dnsResult = await ensureDnsRecord(
-    { apiToken: cloudflare.apiToken, zoneName: cloudflare.zoneName },
-    { name: selfstealDomain, content: config.ssh.host },
-  );
-
-  if (dnsResult.status === 'error') {
-    await reply(`⚠️ <b>DNS setup failed:</b> ${dnsResult.error}\n\nContinuing with installation.`);
-    markPhaseComplete(userId, 'dns');
-    return config;
-  }
-
-  if (dnsResult.name !== selfstealDomain) {
-    await reply(
-      `ℹ️ <code>${selfstealDomain}</code> is already taken by another IP — using <code>${dnsResult.name}</code> instead.`,
-    );
-  }
-  await reply(
-    dnsResult.status === 'created'
-      ? `✅ DNS A record created: <code>${dnsResult.name}</code> → <code>${config.ssh.host}</code>`
-      : `ℹ️ DNS record <code>${dnsResult.name}</code> already points to <code>${dnsResult.existingContent}</code> — skipping and continuing.`,
-  );
-
+  const resolvedDomain = await ensureSelfstealDns(selfstealDomain, config.ssh.host, reply);
   const updated: SetupConfig = {
     ...config,
     hosts: config.hosts.map((host, index) =>
-      index === 0 ? { ...host, address: dnsResult.name } : host,
+      index === 0 ? { ...host, address: resolvedDomain } : host,
     ),
   };
   saveConfirmedConfig(userId, updated);
   markPhaseComplete(userId, 'dns');
   return updated;
+}
+
+type ServerWork = {
+  ssh: SshConfig;
+  nodePort: number;
+  secretKey: string;
+  selfstealDomain: string | undefined;
+};
+
+async function runServerWork(
+  userId: number,
+  work: ServerWork,
+  reply: Reply,
+  replyWithRetry: Reply,
+): Promise<void> {
+  await reply('🔌 <b>Connecting to server…</b>');
+
+  try {
+    const connection = await connectSsh(work.ssh, {
+      privateKeyPath: botConfig.masterSshKeyPath,
+      fallbackPort: getBotConfig().ssh.newPort,
+    });
+    try {
+      const { stdout } = await connection.exec('hostname');
+      await reply(`✅ <b>SSH connected!</b> Server: <code>${stdout.trim()}</code>`);
+
+      if (!isPhaseComplete(userId, 'sshKey')) {
+        const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
+        if (keyResult.success) {
+          await reply('🔑 Master SSH key installed on server.');
+          markPhaseComplete(userId, 'sshKey');
+        } else {
+          await reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`);
+        }
+      }
+
+      if (!isPhaseComplete(userId, 'node')) {
+        await reply('📡 <b>Installing Remnawave Node…</b>');
+        const installResult = await installRemnawaveNode(
+          connection,
+          { nodePort: work.nodePort, secretKey: work.secretKey },
+          reply,
+        );
+
+        if (installResult.success) {
+          await reply('✅ <b>Remnawave Node installed and running!</b>\n\n');
+          markPhaseComplete(userId, 'node');
+        } else {
+          await replyWithRetry(
+            `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
+          );
+          return;
+        }
+      }
+
+      const { selfstealDomain } = work;
+      if (selfstealDomain && !isPhaseComplete(userId, 'selfsteal')) {
+        await reply('🕵️ <b>Installing selfsteal (Reality masking)…</b>');
+        const selfstealResult = await installSelfsteal(
+          connection,
+          { domain: selfstealDomain, port: SELFSTEAL_PORT },
+          reply,
+        );
+
+        if (selfstealResult.success) {
+          await reply(
+            '✅ <b>Selfsteal installed!</b>\n\n' +
+              `Caddy is masking as <code>${selfstealDomain}</code>.\n`,
+          );
+          markPhaseComplete(userId, 'selfsteal');
+        } else {
+          await reply(
+            `⚠️ <b>Selfsteal installation failed at step "${selfstealResult.step}":</b>\n${selfstealResult.error}`,
+          );
+        }
+      }
+
+      if (hasJungleSetupRun(work.ssh.host)) {
+        await reply('🌿 <b>Jungle server scripts already ran for this host — skipping.</b>');
+      } else {
+        await reply('🌿 <b>Running Jungle server scripts…</b>');
+        const bc = getBotConfig();
+        try {
+          const jungleResult = await runJungleSetup(connection, work.ssh, bc.ssh.newPort, reply);
+          if (jungleResult.success) {
+            markJungleSetupRun(work.ssh.host);
+            await reply(
+              `✅ <b>All done!</b>\n\nServer <code>${work.ssh.host}</code> scripts complete.\n` +
+                `SSH port is now <code>${jungleResult.newSshPort}</code>.`,
+            );
+          } else {
+            await reply(
+              `❌ <b>Jungle setup failed at step "${jungleResult.step}":</b>\n${jungleResult.error}`,
+            );
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error('[jungle-setup] unexpected throw:', err);
+          await reply(`❌ <b>Jungle setup error:</b> ${message}`);
+        }
+      }
+
+      clearConfirmProgress(userId);
+    } finally {
+      connection.disconnect();
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await replyWithRetry(`❌ <b>SSH connection failed:</b> ${message}`);
+  }
 }
 
 async function handleConfirm(
@@ -964,101 +1167,69 @@ async function handleConfirm(
 
   // ── Phase 2: SSH work ─────────────────────────────────────────────────────
 
-  await reply('🔌 <b>Connecting to server…</b>');
+  await runServerWork(
+    userId,
+    {
+      ssh: config.ssh,
+      nodePort: config.node.port,
+      secretKey,
+      selfstealDomain: config.hosts[0]?.address,
+    },
+    reply,
+    replyWithRetry,
+  );
+}
 
+async function handleServerConfirm(
+  userId: number,
+  confirmedConfig: ServerSetupConfig,
+  ctx: Context,
+): Promise<void> {
+  const reply: Reply = async (msg) => {
+    await ctx.reply(fitTelegramMessage(msg), { parse_mode: 'HTML' });
+  };
+  const retryKeyboard = new InlineKeyboard().text('🔁 Retry', 'wz:retry');
+  const replyWithRetry: Reply = async (msg) => {
+    await ctx.reply(fitTelegramMessage(msg), { parse_mode: 'HTML', reply_markup: retryKeyboard });
+  };
+
+  const config = isPhaseComplete(userId, 'dns')
+    ? confirmedConfig
+    : {
+        ...confirmedConfig,
+        selfstealDomain: await ensureSelfstealDns(
+          confirmedConfig.selfstealDomain,
+          confirmedConfig.ssh.host,
+          reply,
+        ),
+      };
+  saveConfirmedServerConfig(userId, config);
+  markPhaseComplete(userId, 'dns');
+
+  const remnawave = createRemnawaveClient({
+    baseUrl: config.panel.url,
+    apiToken: config.panel.apiToken,
+  });
+  let secretKey: string;
   try {
-    const connection = await connectSsh(config.ssh, {
-      privateKeyPath: botConfig.masterSshKeyPath,
-      fallbackPort: getBotConfig().ssh.newPort,
-    });
-    try {
-      const { stdout } = await connection.exec('hostname');
-      await reply(`✅ <b>SSH connected!</b> Server: <code>${stdout.trim()}</code>`);
-
-      if (!isPhaseComplete(userId, 'sshKey')) {
-        const keyResult = await copyMasterKey(connection, botConfig.masterSshKeyPath);
-        if (keyResult.success) {
-          await reply('🔑 Master SSH key installed on server.');
-          markPhaseComplete(userId, 'sshKey');
-        } else {
-          await reply(`⚠️ <b>Key copy failed:</b> ${keyResult.error}`);
-        }
-      }
-
-      if (!isPhaseComplete(userId, 'node')) {
-        await reply('📡 <b>Installing Remnawave Node…</b>');
-        const installResult = await installRemnawaveNode(
-          connection,
-          { nodePort: config.node.port, secretKey },
-          reply,
-        );
-
-        if (installResult.success) {
-          await reply('✅ <b>Remnawave Node installed and running!</b>\n\n');
-          markPhaseComplete(userId, 'node');
-        } else {
-          await replyWithRetry(
-            `❌ <b>Node installation failed at step "${installResult.step}":</b>\n${installResult.error}`,
-          );
-          return;
-        }
-      }
-
-      const selfstealDomain = config.hosts[0]?.address;
-      if (selfstealDomain && !isPhaseComplete(userId, 'selfsteal')) {
-        await reply('🕵️ <b>Installing selfsteal (Reality masking)…</b>');
-        const selfstealResult = await installSelfsteal(
-          connection,
-          { domain: selfstealDomain, port: SELFSTEAL_PORT },
-          reply,
-        );
-
-        if (selfstealResult.success) {
-          await reply(
-            '✅ <b>Selfsteal installed!</b>\n\n' +
-              `Caddy is masking as <code>${selfstealDomain}</code>.\n`,
-          );
-          markPhaseComplete(userId, 'selfsteal');
-        } else {
-          await reply(
-            `⚠️ <b>Selfsteal installation failed at step "${selfstealResult.step}":</b>\n${selfstealResult.error}`,
-          );
-        }
-      }
-
-      if (hasJungleSetupRun(config.ssh.host)) {
-        await reply('🌿 <b>Jungle server scripts already ran for this host — skipping.</b>');
-      } else {
-        await reply('🌿 <b>Running Jungle server scripts…</b>');
-        const bc = getBotConfig();
-        try {
-          const jungleResult = await runJungleSetup(connection, config.ssh, bc.ssh.newPort, reply);
-          if (jungleResult.success) {
-            markJungleSetupRun(config.ssh.host);
-            await reply(
-              `✅ <b>All done!</b>\n\nServer <code>${config.ssh.host}</code> scripts complete.\n` +
-                `SSH port is now <code>${jungleResult.newSshPort}</code>.`,
-            );
-          } else {
-            await reply(
-              `❌ <b>Jungle setup failed at step "${jungleResult.step}":</b>\n${jungleResult.error}`,
-            );
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          console.error('[jungle-setup] unexpected throw:', err);
-          await reply(`❌ <b>Jungle setup error:</b> ${message}`);
-        }
-      }
-
-      clearConfirmProgress(userId);
-    } finally {
-      connection.disconnect();
-    }
+    secretKey = await remnawave.keygen.getPubKey();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await replyWithRetry(`❌ <b>SSH connection failed:</b> ${message}`);
+    await replyWithRetry(`❌ <b>Failed to get node secret key:</b> ${message}`);
+    return;
   }
+
+  await runServerWork(
+    userId,
+    {
+      ssh: config.ssh,
+      nodePort: config.nodePort,
+      secretKey,
+      selfstealDomain: config.selfstealDomain,
+    },
+    reply,
+    replyWithRetry,
+  );
 }
 
 async function handleRetry(userId: number, ctx: Context): Promise<void> {
@@ -1074,7 +1245,13 @@ async function handleRetry(userId: number, ctx: Context): Promise<void> {
     return;
   }
 
-  await ctx.reply('❌ No confirmed setup to retry. Use /full or /remna to start again.');
+  const serverConfig = getConfirmedServerConfig(userId);
+  if (serverConfig) {
+    await handleServerConfirm(userId, serverConfig, ctx);
+    return;
+  }
+
+  await ctx.reply('❌ No confirmed setup to retry. Use /full, /remna or /server to start again.');
 }
 
 export async function enterWizard(ctx: Context): Promise<void> {
@@ -1083,4 +1260,8 @@ export async function enterWizard(ctx: Context): Promise<void> {
 
 export async function enterRemnaWizard(ctx: Context): Promise<void> {
   await sendNodeAddressPrompt(ctx);
+}
+
+export async function enterServerWizard(ctx: Context): Promise<void> {
+  await sendSshHostPrompt(ctx);
 }

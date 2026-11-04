@@ -99,7 +99,9 @@ vi.mock('../../remnawave/client.js', () => ({
       updateInbounds: vi.fn().mockResolvedValue(undefined),
     },
     users: {
-      ensureServiceUser: vi.fn().mockResolvedValue({ username: 'RU_RU', vlessUuid: 'vless-uuid-1' }),
+      ensureServiceUser: vi
+        .fn()
+        .mockResolvedValue({ username: 'RU_RU', vlessUuid: 'vless-uuid-1' }),
     },
   })),
 }));
@@ -374,6 +376,7 @@ describe('wz:confirm — BRIDGE service user', () => {
       username: 'RU_DE',
       expireAt: new Date('2099-12-31T23:59:59.000Z'),
       hwidDeviceLimit: 0,
+      tag: 'SERVICE',
       activeInternalSquads: [
         '6f40164a-51d0-432a-8fa3-3e1311e13757',
         'a81873ad-d9ed-492d-adee-1fa5a25263a7',
